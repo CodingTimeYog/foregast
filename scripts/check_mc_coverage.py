@@ -1,20 +1,12 @@
 """
 Empirical coverage check for the Monte Carlo P10/P90 bands.
 
-README.md's Monte Carlo section claims empirical coverage "lands around
-87-92% against a nominal 80%." Nothing in the repo computed that number.
+The served band's residual_mean/std_t{h} are the walk-forward CV residuals
+over the training pool (forecaster.train()), which never touch the holdout.
+An earlier version served bands built from the holdout's OWN residuals,
+which made a holdout coverage check circular; that was switched so the band
+served is the band checked here.
 
-The obvious way to measure it — check whether holdout actuals fall inside
-bands built from `residual_mean_t{h}`/`residual_std_t{h}` in
-model_metadata.json — is circular: those two scalars are the mean/std of the
-holdout's OWN residuals (see forecaster.train(), `mc_residuals = y_test[pre]
-- test_preds[pre]`). Testing coverage against the same window that produced
-the band's parameters just checks whether a normal fit by method-of-moments
-reproduces its own quantiles.
-
-forecaster.train() already computes a residual source that never touches the
-holdout: the walk-forward TimeSeriesSplit(5, gap=1) CV loop over the training
-pool (kept there only "for reference/comparison" as cv_residual_mean/std_t{h}).
 This script rebuilds that same CV residual distribution and the same
 training-pool-only evaluation fit, feeds the CV residuals into the real
 run_monte_carlo() to build bands, and checks those bands against the actual

@@ -1,6 +1,7 @@
 """
 Monte Carlo simulation engine — vectorized, 10,000 draws from the residual
-distribution captured during walk-forward cross-validation.
+distribution captured during walk-forward cross-validation on the training
+pool (metadata residual_mean/std_t{h}, out-of-sample; see forecaster.train()).
 """
 
 import numpy as np

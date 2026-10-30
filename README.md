@@ -110,9 +110,10 @@ A seed-sensitivity sweep is in `scripts/run_experiments.py`.
 ## Limitations
 
 - **Direction is not reliably predictable from these features.** No model at any horizon beats persistence or majority with a CI that excludes zero. Walk-forward accuracy is 52–55%.
-- **Uncertainty bands: covered at about the nominal rate when checked, but wide, and the checked band is not the one the app serves.**
-  - **Checked band:** a P10–P90 band built from walk-forward CV residuals on the training pool covered the 2022–25 holdout outcomes 85.1% [72.3, 92.6] (30-day, n=47), 78.3% [64.4, 87.7] (60-day, n=46) and 80.0% [66.2, 89.1] (90-day, n=45) of the time, against a nominal 80%. These are Wilson CIs, in `docs/mc_coverage_report.json` (`scripts/check_mc_coverage.py`). The coverage is consistent with nominal, but the bands are wide: $263–309/mt mean width against $78–138 RMSE.
-  - **Served band:** the band in the app uses a residual spread estimated on that same 2022–25 holdout, not the CV residuals checked here. It has not had an out-of-sample coverage check.
+- **Uncertainty bands: covered at about the nominal rate, but wide and biased upward.**
+  - **Coverage:** a P10–P90 band built from walk-forward CV residuals on the training pool covered the 2022–25 holdout outcomes 85.1% [72.3, 92.6] (30-day, n=47), 78.3% [64.4, 87.7] (60-day, n=46) and 80.0% [66.2, 89.1] (90-day, n=45) of the time, against a nominal 80%. These are Wilson CIs, in `docs/mc_coverage_report.json` (`scripts/check_mc_coverage.py`). The coverage is consistent with nominal, but the bands are wide: $263–309/mt mean width against $78–138 RMSE.
+  - **Served band:** the app now serves this same CV-residual band. An earlier version served a band whose spread was estimated on the 2022–25 holdout itself, the window it would have been checked on.
+  - **Upward bias:** the CV residuals average +$46–58/mt, most likely because early folds trained on lower-price eras under-predict later prices, and the band adds that mean to the point forecast. This shifts the served median up by about that amount.
 - **The abstention result is exploratory.** It was reported under the protocol but was not eligible for selection. Over 2015–2021, the logistic model acting only when its probability was at least 10 points from 50% scored 57–61% on the forecasts it acted on, while abstaining on 30–49% of them, with CIs of about ±13–18 points. It was not evaluated on the final test.
 - **Small samples.** At 90 days there are about 15 (single cutoff) to 43 (walk-forward) independent windows, so even a real edge of several points would be hard to detect.
 - **The 2026 supply shock is excluded from the headline numbers** (see above).

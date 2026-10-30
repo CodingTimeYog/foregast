@@ -260,10 +260,12 @@ def train(feature_store: pd.DataFrame) -> dict:
     Expanding-window walk-forward evaluation is an offline job, not part of
     this serving refresh: see scripts/evaluate_walkforward.py.
 
-    Walk-forward CV (TimeSeriesSplit, 5 folds) runs inside the training pool;
-    its residual stats are stored as cv_residual_* for reference. The
-    residual_mean/std_t{h} keys that feed the Monte Carlo simulation come from
-    the PRE-SHOCK holdout residuals of the evaluation model.
+    Walk-forward CV (TimeSeriesSplit, 5 folds) runs inside the training pool.
+    Its out-of-sample residuals feed the served Monte Carlo band:
+    residual_mean/std_t{h} == cv_residual_mean/std_t{h}. The pre-shock
+    holdout residuals are kept as holdout_residual_mean/std_t{h} for
+    reference only. Using them for the band would mean estimating its width
+    on the same window its coverage is checked against.
 
     Deployed artifacts: after evaluation, models are refit on the FULL
     trainable history (training pool + holdout) with the same recency
@@ -371,16 +373,20 @@ def train(feature_store: pd.DataFrame) -> dict:
         metadata[f"majority_direction_t{horizon}"] = maj_dir
         m_pre, m_full, m_shock, bl = ev["pre"], ev["full"], ev["shock"], ev["bl"]
 
-        # Monte Carlo residuals: pre-shock holdout residuals of the final model —
-        # recent, unseen, and not distorted by the out-of-distribution shock months.
-        mc_residuals = y_test.values[pre] - test_preds[pre]
-        metadata[f"residual_mean_t{horizon}"] = float(mc_residuals.mean())
-        metadata[f"residual_std_t{horizon}"]  = float(mc_residuals.std())
-
-        # Walk-forward CV residuals, kept for reference/comparison.
+        # Served Monte Carlo band: out-of-sample residuals from the walk-forward
+        # CV over the training pool. This is the band check_mc_coverage.py
+        # validates against the holdout (80% nominal).
         cv_res = np.asarray(cv_residuals)
         metadata[f"cv_residual_mean_t{horizon}"] = float(cv_res.mean())
         metadata[f"cv_residual_std_t{horizon}"]  = float(cv_res.std())
+        metadata[f"residual_mean_t{horizon}"] = metadata[f"cv_residual_mean_t{horizon}"]
+        metadata[f"residual_std_t{horizon}"]  = metadata[f"cv_residual_std_t{horizon}"]
+
+        # Pre-shock holdout residuals — reference only, NOT used for the band
+        # (fit on the window the band would be checked against).
+        holdout_res = y_test.values[pre] - test_preds[pre]
+        metadata[f"holdout_residual_mean_t{horizon}"] = float(holdout_res.mean())
+        metadata[f"holdout_residual_std_t{horizon}"]  = float(holdout_res.std())
 
         wandb.log({
             "horizon":                horizon,
