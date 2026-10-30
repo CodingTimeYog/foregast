@@ -16,6 +16,14 @@ import xgboost as xgb
 
 
 from src.features.engineer import FEATURE_COLS, TARGET_COLS
+from src.models.baselines import (
+    COIN_FLIP_ACC,
+    actual_direction,
+    direction_accuracy_report,
+    directional_hits,
+    majority_direction,
+    persistence_direction,
+)
 
 _THIS      = os.path.dirname(os.path.abspath(__file__))
 ROOT       = os.path.normpath(os.path.join(_THIS, "..", "..", ".."))
@@ -33,6 +41,11 @@ load_dotenv(os.path.join(ROOT, ".env"))
 # separately — headline metrics come from the pre-shock window only.
 HOLDOUT_START      = "2022-01-01"
 SHOCK_TARGET_START = "2026-01-01"
+
+# Moving-block bootstrap for directional-accuracy CIs. Block length is the
+# horizon in months (overlapping h-month windows), set per horizon in train().
+BOOTSTRAP_N_RESAMPLES = 2000
+BOOTSTRAP_SEED        = 42
 
 XGB_PARAMS = {
     "n_estimators":     100,
@@ -76,6 +89,12 @@ def train(feature_store: pd.DataFrame) -> dict:
         shock     (target >= SHOCK_TARGET_START) -> *_shock_* metrics, reported
                   separately as an out-of-distribution stretch (small n).
       *_full_* metrics cover the whole holdout for reference.
+
+    Directional baselines (src.models.baselines) are scored on the same rows:
+    coin flip (0.5), majority direction of the training pool, and persistence
+    (sign of the past h-month change). The pre-shock window also gets 95%
+    moving-block bootstrap CIs (block = horizon) for the model, each baseline,
+    and the paired model-minus-baseline differences.
 
     Walk-forward CV (TimeSeriesSplit, 5 folds) runs inside the training pool;
     its residual stats are stored as cv_residual_* for reference. The
@@ -187,12 +206,28 @@ def train(feature_store: pd.DataFrame) -> dict:
         shock = np.asarray(test_target_month >= shock_start)
         pre   = ~shock
 
+        # Directional baselines — same holdout rows, horizon, and tie rule as
+        # dir_acc. Majority sees only the training pool; persistence sees only
+        # urea at t and t-horizon.
+        y_prev_tv   = df_train.loc[X_tv.index, "urea"].values
+        maj_dir     = majority_direction(y_tv.values, y_prev_tv)
+        actual_dir  = actual_direction(y_test.values, y_prev)
+        model_dir   = np.sign(test_preds - y_prev)
+        persist_dir = persistence_direction(feature_store["urea"], X_test.index, lookback_months=horizon)
+        majority_preds = np.full(len(X_test), maj_dir)
+
+        def _baseline_acc(pred: np.ndarray, mask: np.ndarray) -> float:
+            hits = directional_hits(actual_dir[mask], pred[mask])
+            return float(hits.mean()) if len(hits) else 0.5
+
         def _window_metrics(mask: np.ndarray) -> dict:
             return {
                 "rmse":    _rmse(y_test.values[mask], test_preds[mask]),
                 "mae":     float(mean_absolute_error(y_test.values[mask], test_preds[mask])),
                 "dir_acc": _directional_accuracy(y_test.values[mask], test_preds[mask], y_prev[mask]),
                 "clf_acc": float(np.mean(dir_preds[mask] == y_test_dir.values[mask])),
+                "dir_acc_majority":    _baseline_acc(majority_preds, mask),
+                "dir_acc_persistence": _baseline_acc(persist_dir, mask),
             }
 
         m_pre  = _window_metrics(pre)
@@ -205,6 +240,37 @@ def train(feature_store: pd.DataFrame) -> dict:
         metadata[f"test_dir_acc_t{horizon}"] = m_pre["dir_acc"]
         metadata[f"test_clf_acc_t{horizon}"] = m_pre["clf_acc"]
         metadata[f"n_test_preshock_t{horizon}"] = int(pre.sum())
+
+        # Headline baselines + block-bootstrap CIs (pre-shock window only; the
+        # shock bucket is too small for a meaningful interval).
+        bl = direction_accuracy_report(
+            actual_dir[pre],
+            {"model": model_dir[pre], "majority": majority_preds[pre], "persistence": persist_dir[pre]},
+            reference="model",
+            block_len=horizon,
+            n_resamples=BOOTSTRAP_N_RESAMPLES,
+            seed=BOOTSTRAP_SEED,
+        )
+        assert np.isclose(bl["methods"]["model"]["acc"], m_pre["dir_acc"]), (
+            "baseline report scored a different set of points than dir_acc"
+        )
+        metadata[f"test_dir_acc_coinflip_t{horizon}"]    = COIN_FLIP_ACC
+        metadata[f"test_dir_acc_majority_t{horizon}"]    = m_pre["dir_acc_majority"]
+        metadata[f"test_dir_acc_persistence_t{horizon}"] = m_pre["dir_acc_persistence"]
+        metadata[f"majority_direction_t{horizon}"]       = maj_dir
+        metadata[f"n_persistence_zero_change_t{horizon}"] = int((persist_dir[pre] == 0).sum())
+        metadata[f"test_up_rate_t{horizon}"]             = bl["up_rate"]
+        metadata[f"n_test_dir_scored_t{horizon}"]        = bl["n"]
+        metadata[f"n_effective_windows_t{horizon}"]      = bl["n_effective_windows"]
+        for name, ci_key in (("model", "test_dir_acc"),
+                             ("majority", "test_dir_acc_majority"),
+                             ("persistence", "test_dir_acc_persistence")):
+            metadata[f"{ci_key}_ci95_lo_t{horizon}"] = bl["methods"][name]["ci95_lo"]
+            metadata[f"{ci_key}_ci95_hi_t{horizon}"] = bl["methods"][name]["ci95_hi"]
+        for name, d in bl["diffs"].items():
+            metadata[f"test_dir_acc_diff_{name}_t{horizon}"]         = d["diff"]
+            metadata[f"test_dir_acc_diff_{name}_ci95_lo_t{horizon}"] = d["ci95_lo"]
+            metadata[f"test_dir_acc_diff_{name}_ci95_hi_t{horizon}"] = d["ci95_hi"]
         metadata[f"n_test_shock_t{horizon}"]    = int(shock.sum())
 
         for name, m in (("full", m_full), ("shock", m_shock)):
@@ -214,6 +280,8 @@ def train(feature_store: pd.DataFrame) -> dict:
             metadata[f"test_mae_{name}_t{horizon}"]     = m["mae"]
             metadata[f"test_dir_acc_{name}_t{horizon}"] = m["dir_acc"]
             metadata[f"test_clf_acc_{name}_t{horizon}"] = m["clf_acc"]
+            metadata[f"test_dir_acc_majority_{name}_t{horizon}"]    = m["dir_acc_majority"]
+            metadata[f"test_dir_acc_persistence_{name}_t{horizon}"] = m["dir_acc_persistence"]
 
         # Monte Carlo residuals: pre-shock holdout residuals of the final model —
         # recent, unseen, and not distorted by the out-of-distribution shock months.
@@ -233,6 +301,10 @@ def train(feature_store: pd.DataFrame) -> dict:
             "test_mae":               m_pre["mae"],
             "directional_acc":        m_pre["dir_acc"],
             "clf_acc":                m_pre["clf_acc"],
+            "dir_acc_majority":       m_pre["dir_acc_majority"],
+            "dir_acc_persistence":    m_pre["dir_acc_persistence"],
+            "dir_acc_ci95_lo":        bl["methods"]["model"]["ci95_lo"],
+            "dir_acc_ci95_hi":        bl["methods"]["model"]["ci95_hi"],
             "test_rmse_full":         m_full["rmse"],
             "test_rmse_shock":        m_shock["rmse"] if m_shock else None,
             "n_test_preshock":        int(pre.sum()),
@@ -266,6 +338,18 @@ def train(feature_store: pd.DataFrame) -> dict:
             f"(n={int(pre.sum())}) | full rmse=${m_full['rmse']:.1f} | "
             f"shock rmse={'$' + format(m_shock['rmse'], '.1f') if m_shock else 'n/a'} "
             f"(n={int(shock.sum())})"
+        )
+        print(
+            f"      dir_acc baselines (pre-shock, block-bootstrap 95% CI, "
+            f"n={bl['n']}, ~{bl['n_effective_windows']:.0f} independent windows): "
+            + " | ".join(
+                f"{k} {v['acc']*100:.0f}% [{v['ci95_lo']*100:.0f}, {v['ci95_hi']*100:.0f}]"
+                for k, v in bl["methods"].items()
+            )
+            + " | " + " | ".join(
+                f"model-{k} {d['diff']*100:+.0f}pt [{d['ci95_lo']*100:+.0f}, {d['ci95_hi']*100:+.0f}]"
+                for k, d in bl["diffs"].items()
+            )
         )
 
     meta_path = os.path.join(MODELS_DIR, "model_metadata.json")
