@@ -92,3 +92,22 @@ def served_band(forecast: dict, metadata: dict, train_rows: pd.DataFrame, method
     if method == "model":
         return {**run_monte_carlo(forecast, metadata), "band_method": "model"}
     raise ValueError(f"BAND_METHOD must be 'naive' or 'model', got {method!r}")
+
+
+# ── Protocol-v2 band candidates (docs/experiment_protocol_v2.md) ─────────────
+
+def recentred_naive_band(
+    train_urea, train_target, center: float, alpha: float = BAND_ALPHA
+) -> tuple[float, float]:
+    """B2: the naive band's log-shape around `center` (the model point
+    forecast) instead of urea_t x exp(median change)."""
+    q_lo, q_mid, q_hi = np.quantile(log_changes(train_urea, train_target), [alpha / 2, 0.5, 1 - alpha / 2])
+    return float(center * np.exp(q_lo - q_mid)), float(center * np.exp(q_hi - q_mid))
+
+
+def conformal_halfwidth(residuals, alpha: float = BAND_ALPHA) -> float:
+    """B3: split-conformal half-width, the ceil((1 - alpha)(n + 1))-th smallest
+    |residual|, so the residuals it is computed from are covered at >= 1 - alpha."""
+    r = np.sort(np.abs(np.asarray(residuals, dtype=float)))
+    k = int(np.ceil((1 - alpha) * (len(r) + 1)))
+    return float(r[min(k, len(r)) - 1])
