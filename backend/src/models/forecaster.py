@@ -47,6 +47,12 @@ SHOCK_TARGET_START = "2026-01-01"
 BOOTSTRAP_N_RESAMPLES = 2000
 BOOTSTRAP_SEED        = 42
 
+# n_jobs=1 for reproducibility. XGBoost's multithreaded histogram building
+# sums floats in an order that depends on the thread count, so the fitted trees
+# change with it. n_jobs=-1 means "all cores", which differs between a laptop,
+# the Docker container, and CI: same code + data + seed gave t3 holdout
+# directional accuracy of 64% vs 69% depending on thread count. A fixed seed is
+# not enough; the thread count must be fixed too.
 XGB_PARAMS = {
     "n_estimators":     100,
     "max_depth":        5,
@@ -56,7 +62,18 @@ XGB_PARAMS = {
     "min_child_weight": 2,
     "objective":        "reg:squarederror", # <--- Must be squarederror for prices
     "random_state":     42,
-    "n_jobs":           -1,
+    "n_jobs":           1,                   # see comment above — do not set to -1
+}
+
+XGB_CLF_PARAMS = {
+    "n_estimators":     100,     # Less trees
+    "max_depth":        5,       # STUMPS: Forces the model to only look at massive momentum trends
+    "learning_rate":    0.05,
+    "subsample":        0.8,
+    "colsample_bytree": 0.8,
+    "objective":        "binary:logistic",
+    "random_state":     42,
+    "n_jobs":           1,       # same reproducibility reason as XGB_PARAMS
 }
 
 def _rmse(y_true, y_pred):
@@ -134,16 +151,6 @@ def train(feature_store: pd.DataFrame) -> dict:
         "feature_cols":          FEATURE_COLS,
     }
 
-    XGB_CLF_PARAMS = {
-        "n_estimators":     100,     # Less trees
-        "max_depth":        5,       # STUMPS: Forces the model to only look at massive momentum trends
-        "learning_rate":    0.05,
-        "subsample":        0.8,
-        "colsample_bytree": 0.8,
-        "objective":        "binary:logistic",
-        "random_state":     42,
-        "n_jobs":           -1,
-    }
     for horizon, target_col in enumerate(TARGET_COLS, start=1):
         wandb.init(
             project="foregast",

@@ -1,9 +1,11 @@
 """
 Seed-sensitivity sweep for the holdout evaluation.
 
-Training is fully deterministic for a fixed random_state (verified: repeated
-runs produce byte-identical metadata), so averaging repeated same-seed runs is
-meaningless. What IS worth knowing is how much the reported holdout metrics
+Training is deterministic for a fixed random_state AND a fixed thread count:
+XGBoost's multithreaded float summation order depends on the number of
+threads, so results differ across thread counts (and therefore across
+machines when n_jobs=-1). XGB_PARAMS / XGB_CLF_PARAMS pin n_jobs=1, which
+makes repeated same-seed runs identical, so averaging them is meaningless. What IS worth knowing is how much the reported holdout metrics
 move when the XGBoost random_state changes — i.e. whether the headline numbers
 are a lucky seed. This script refits the evaluation models across N seeds using
 the exact chronological split from forecaster.train() and reports the spread
@@ -29,22 +31,11 @@ from src.features.engineer import FEATURE_COLS, TARGET_COLS, load_feature_store 
 from src.models.forecaster import (  # noqa: E402
     HOLDOUT_START,
     SHOCK_TARGET_START,
+    XGB_CLF_PARAMS,
     XGB_PARAMS,
     _directional_accuracy,
     _rmse,
 )
-
-# Mirrors the classifier params in forecaster.train() (defined locally there).
-XGB_CLF_PARAMS = {
-    "n_estimators":     100,
-    "max_depth":        5,
-    "learning_rate":    0.05,
-    "subsample":        0.8,
-    "colsample_bytree": 0.8,
-    "objective":        "binary:logistic",
-    "random_state":     42,
-    "n_jobs":           -1,
-}
 
 
 def sweep(n_seeds: int) -> None:
