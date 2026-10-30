@@ -1,0 +1,167 @@
+{
+  "generated_by": "scripts/evaluate_walkforward.py --bands",
+  "window": "dev: origins from 2015-01 with target month < 2022-01",
+  "note": "model = XGBoost point + Monte Carlo over the fold's walk-forward CV residuals (the served construction); naive = urea[t] x P10/P90 of the fold's h-month log changes. Interval score alpha=0.2, lower is better.",
+  "runtime_seconds": 315.7,
+  "results": {
+    "t1": {
+      "n": 83,
+      "n_effective_windows": 83.0,
+      "nominal_coverage": 0.8,
+      "alpha": 0.2,
+      "bands": {
+        "model": {
+          "coverage": 0.9518072289156626,
+          "coverage_ci95": [
+            0.9036144578313253,
+            0.9879518072289156
+          ],
+          "mean_width": 247.0453974074736,
+          "mean_width_ci95": [
+            243.36370414134907,
+            250.65880946520699
+          ],
+          "interval_score": 306.23474732570696,
+          "interval_score_ci95": [
+            249.23003307219906,
+            384.61320897413094
+          ]
+        },
+        "naive": {
+          "coverage": 0.7951807228915663,
+          "coverage_ci95": [
+            0.6987951807228916,
+            0.8795180722891566
+          ],
+          "mean_width": 64.05213725329888,
+          "mean_width_ci95": [
+            59.2356803875967,
+            69.67184067136307
+          ],
+          "interval_score": 129.52687320953675,
+          "interval_score_ci95": [
+            81.24224020062726,
+            199.55026292493096
+          ]
+        }
+      },
+      "interval_score_diff_model_minus_naive": {
+        "diff": 176.70787411617016,
+        "ci95": [
+          142.85692843586517,
+          216.35793572339801
+        ]
+      },
+      "origins": [
+        "2015-01",
+        "2021-11"
+      ]
+    },
+    "t2": {
+      "n": 82,
+      "n_effective_windows": 41.0,
+      "nominal_coverage": 0.8,
+      "alpha": 0.2,
+      "bands": {
+        "model": {
+          "coverage": 0.8658536585365854,
+          "coverage_ci95": [
+            0.7682926829268293,
+            0.9512195121951219
+          ],
+          "mean_width": 274.2444499537978,
+          "mean_width_ci95": [
+            269.07509086306567,
+            279.85909129741367
+          ],
+          "interval_score": 382.8208622501305,
+          "interval_score_ci95": [
+            283.34885370294415,
+            528.9046101685044
+          ]
+        },
+        "naive": {
+          "coverage": 0.8292682926829268,
+          "coverage_ci95": [
+            0.7439024390243902,
+            0.9146341463414634
+          ],
+          "mean_width": 97.35625455002426,
+          "mean_width_ci95": [
+            89.62824962422104,
+            104.03595676564409
+          ],
+          "interval_score": 192.70080352591606,
+          "interval_score_ci95": [
+            108.59686332301814,
+            329.97232756861973
+          ]
+        }
+      },
+      "interval_score_diff_model_minus_naive": {
+        "diff": 190.12005872421452,
+        "ci95": [
+          139.85514556760128,
+          223.78354564435136
+        ]
+      },
+      "origins": [
+        "2015-01",
+        "2021-10"
+      ]
+    },
+    "t3": {
+      "n": 81,
+      "n_effective_windows": 27.0,
+      "nominal_coverage": 0.8,
+      "alpha": 0.2,
+      "bands": {
+        "model": {
+          "coverage": 0.9135802469135802,
+          "coverage_ci95": [
+            0.8518518518518519,
+            1.0
+          ],
+          "mean_width": 285.0086358390522,
+          "mean_width_ci95": [
+            275.73660927931803,
+            294.0316755532014
+          ],
+          "interval_score": 398.3390721189672,
+          "interval_score_ci95": [
+            282.17697806550285,
+            518.7704666250823
+          ]
+        },
+        "naive": {
+          "coverage": 0.8518518518518519,
+          "coverage_ci95": [
+            0.7530864197530864,
+            0.9506172839506173
+          ],
+          "mean_width": 126.30401865681685,
+          "mean_width_ci95": [
+            115.76077004210278,
+            134.45741963182053
+          ],
+          "interval_score": 240.88954191765788,
+          "interval_score_ci95": [
+            129.1573096999219,
+            355.9708478732711
+          ]
+        }
+      },
+      "interval_score_diff_model_minus_naive": {
+        "diff": 157.4495302013093,
+        "ci95": [
+          133.04948892301417,
+          173.73557063475891
+        ]
+      },
+      "origins": [
+        "2015-01",
+        "2021-09"
+      ]
+    }
+  }
+}
