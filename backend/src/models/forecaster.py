@@ -24,7 +24,13 @@ from src.models.baselines import (
     majority_direction,
     persistence_direction,
 )
-from src.models.splits import holdout_split, recency_weights, shock_mask
+from src.models.splits import (
+    holdout_split,
+    purged_train_mask,
+    recency_weights,
+    shock_mask,
+    walk_forward_origins,
+)
 
 _THIS      = os.path.dirname(os.path.abspath(__file__))
 ROOT       = os.path.normpath(os.path.join(_THIS, "..", "..", ".."))
@@ -47,6 +53,11 @@ SHOCK_TARGET_START = "2026-01-01"
 # horizon in months (overlapping h-month windows), set per horizon in train().
 BOOTSTRAP_N_RESAMPLES = 2000
 BOOTSTRAP_SEED        = 42
+
+# Expanding-window walk-forward evaluation: one refit per origin month from
+# here on. Fixed at 2015-01 BEFORE any walk-forward result was seen, so the
+# start date is not chosen to flatter the metric. Do not tune it.
+WF_EVAL_START = "2015-01-01"
 
 # n_jobs=1 for reproducibility. XGBoost's multithreaded histogram building
 # sums floats in an order that depends on the thread count, so the fitted trees
@@ -91,6 +102,157 @@ def _directional_accuracy(y_true, y_pred, y_prev):
     return float(np.mean(actual_dir[mask] == pred_dir[mask]))
 
 
+def _holdout_metrics(
+    *,
+    horizon: int,
+    suffix: str,
+    y_true: np.ndarray,
+    preds: np.ndarray,
+    y_prev: np.ndarray,
+    clf_pred: np.ndarray,
+    clf_true: np.ndarray,
+    majority_preds: np.ndarray,
+    persist_dir: np.ndarray,
+    shock: np.ndarray,
+) -> tuple[dict, dict]:
+    """Score one set of out-of-sample predictions (the single-cutoff holdout,
+    or the stacked walk-forward predictions) and return (metadata entries,
+    per-window summaries). Keys are test_<metric>[_full|_shock]{suffix}_t{h},
+    so suffix="" reproduces the original single-cutoff key names exactly.
+
+    Directional baselines use the same rows, horizon, and tie rule as dir_acc.
+    The pre-shock window also gets block-bootstrap CIs; the shock bucket is
+    too small for a meaningful interval."""
+    pre = ~shock
+    actual_dir = actual_direction(y_true, y_prev)
+    model_dir  = np.sign(preds - y_prev)
+
+    def _baseline_acc(pred: np.ndarray, mask: np.ndarray) -> float:
+        hits = directional_hits(actual_dir[mask], pred[mask])
+        return float(hits.mean()) if len(hits) else 0.5
+
+    def _window_metrics(mask: np.ndarray) -> dict:
+        return {
+            "rmse":    _rmse(y_true[mask], preds[mask]),
+            "mae":     float(mean_absolute_error(y_true[mask], preds[mask])),
+            "dir_acc": _directional_accuracy(y_true[mask], preds[mask], y_prev[mask]),
+            "clf_acc": float(np.mean(clf_pred[mask] == clf_true[mask])),
+            "dir_acc_majority":    _baseline_acc(majority_preds, mask),
+            "dir_acc_persistence": _baseline_acc(persist_dir, mask),
+        }
+
+    m_pre   = _window_metrics(pre)
+    m_full  = _window_metrics(np.ones(len(y_true), dtype=bool))
+    m_shock = _window_metrics(shock) if shock.any() else None
+
+    bl = direction_accuracy_report(
+        actual_dir[pre],
+        {"model": model_dir[pre], "majority": majority_preds[pre], "persistence": persist_dir[pre]},
+        reference="model",
+        block_len=horizon,
+        n_resamples=BOOTSTRAP_N_RESAMPLES,
+        seed=BOOTSTRAP_SEED,
+    )
+    assert np.isclose(bl["methods"]["model"]["acc"], m_pre["dir_acc"]), (
+        "baseline report scored a different set of points than dir_acc"
+    )
+
+    def k(name: str) -> str:
+        return f"{name}{suffix}_t{horizon}"
+
+    out = {
+        k("test_rmse"):    m_pre["rmse"],
+        k("test_mae"):     m_pre["mae"],
+        k("test_dir_acc"): m_pre["dir_acc"],
+        k("test_clf_acc"): m_pre["clf_acc"],
+        k("n_test_preshock"): int(pre.sum()),
+        k("n_test_shock"):    int(shock.sum()),
+        k("test_dir_acc_coinflip"):    COIN_FLIP_ACC,
+        k("test_dir_acc_majority"):    m_pre["dir_acc_majority"],
+        k("test_dir_acc_persistence"): m_pre["dir_acc_persistence"],
+        k("n_persistence_zero_change"): int((persist_dir[pre] == 0).sum()),
+        k("test_up_rate"):        bl["up_rate"],
+        k("n_test_dir_scored"):   bl["n"],
+        k("n_effective_windows"): bl["n_effective_windows"],
+    }
+    for name, ci_key in (("model", "test_dir_acc"),
+                         ("majority", "test_dir_acc_majority"),
+                         ("persistence", "test_dir_acc_persistence")):
+        out[k(f"{ci_key}_ci95_lo")] = bl["methods"][name]["ci95_lo"]
+        out[k(f"{ci_key}_ci95_hi")] = bl["methods"][name]["ci95_hi"]
+    for name, d in bl["diffs"].items():
+        out[k(f"test_dir_acc_diff_{name}")]         = d["diff"]
+        out[k(f"test_dir_acc_diff_{name}_ci95_lo")] = d["ci95_lo"]
+        out[k(f"test_dir_acc_diff_{name}_ci95_hi")] = d["ci95_hi"]
+    for window, m in (("full", m_full), ("shock", m_shock)):
+        if m is None:
+            continue
+        out[k(f"test_rmse_{window}")]    = m["rmse"]
+        out[k(f"test_mae_{window}")]     = m["mae"]
+        out[k(f"test_dir_acc_{window}")] = m["dir_acc"]
+        out[k(f"test_clf_acc_{window}")] = m["clf_acc"]
+        out[k(f"test_dir_acc_majority_{window}")]    = m["dir_acc_majority"]
+        out[k(f"test_dir_acc_persistence_{window}")] = m["dir_acc_persistence"]
+
+    return out, {"pre": m_pre, "full": m_full, "shock": m_shock, "bl": bl}
+
+
+def _walk_forward_eval(
+    df_train: pd.DataFrame, urea: pd.Series, horizon: int, shock_start: pd.Timestamp
+) -> tuple[dict, dict]:
+    """Expanding-window walk-forward. For each origin t from WF_EVAL_START:
+    refit the regressor and classifier on rows whose target month is strictly
+    before t (the same per-horizon purge as the single cutoff), with recency
+    weights over that fold's rows, predict row t, and recompute the majority
+    direction from that fold's training rows only. One refit per origin."""
+    X     = df_train[FEATURE_COLS]
+    y_reg = df_train[f"target_urea_t{horizon}"]
+    y_clf = df_train[f"dir_t{horizon}"]
+    origins = walk_forward_origins(X.index, pd.Timestamp(WF_EVAL_START))
+
+    preds, clf_pred, maj = [], [], []
+    for origin in origins:
+        tr = purged_train_mask(X.index, horizon, origin)
+        w  = recency_weights(X.index[tr])
+        reg = xgb.XGBRegressor(**XGB_PARAMS).fit(X[tr], y_reg[tr], sample_weight=w)
+        clf = xgb.XGBClassifier(**XGB_CLF_PARAMS).fit(X[tr], y_clf[tr], sample_weight=w)
+        row = X.loc[[origin]]
+        preds.append(float(reg.predict(row)[0]))
+        clf_pred.append(int(clf.predict(row)[0]))
+        maj.append(majority_direction(y_reg[tr].values, df_train.loc[X.index[tr], "urea"].values))
+
+    entries, ev = _holdout_metrics(
+        horizon=horizon,
+        suffix="_wf",
+        y_true=y_reg.loc[origins].values,
+        preds=np.asarray(preds),
+        y_prev=df_train.loc[origins, "urea"].values,
+        clf_pred=np.asarray(clf_pred),
+        clf_true=y_clf.loc[origins].values,
+        majority_preds=np.asarray(maj),
+        persist_dir=persistence_direction(urea, origins, lookback_months=horizon),
+        shock=shock_mask(origins, horizon, shock_start),
+    )
+    entries[f"wf_n_folds_t{horizon}"] = len(origins)
+    entries[f"wf_majority_up_share_t{horizon}"] = float(np.mean(np.asarray(maj) > 0))
+    ev["n_folds"] = len(origins)
+    return entries, ev
+
+
+def _format_baselines(bl: dict) -> str:
+    return (
+        f"n={bl['n']}, ~{bl['n_effective_windows']:.0f} independent windows | "
+        + " | ".join(
+            f"{k} {v['acc']*100:.0f}% [{v['ci95_lo']*100:.0f}, {v['ci95_hi']*100:.0f}]"
+            for k, v in bl["methods"].items()
+        )
+        + " | " + " | ".join(
+            f"model-{k} {d['diff']*100:+.0f}pt [{d['ci95_lo']*100:+.0f}, {d['ci95_hi']*100:+.0f}]"
+            for k, d in bl["diffs"].items()
+        )
+    )
+
+
 def train(feature_store: pd.DataFrame) -> dict:
     """
     Trains 3 XGBoost regressors (price level) + 3 XGBoost classifiers (direction)
@@ -113,6 +275,10 @@ def train(feature_store: pd.DataFrame) -> dict:
     (sign of the past h-month change). The pre-shock window also gets 95%
     moving-block bootstrap CIs (block = horizon) for the model, each baseline,
     and the paired model-minus-baseline differences.
+
+    Walk-forward evaluation (*_wf_* keys): an expanding-window refit per
+    origin month from WF_EVAL_START, scored with the same metrics, baselines
+    and bootstrap as the single cutoff. The single-cutoff keys are unchanged.
 
     Walk-forward CV (TimeSeriesSplit, 5 folds) runs inside the training pool;
     its residual stats are stored as cv_residual_* for reference. The
@@ -149,6 +315,7 @@ def train(feature_store: pd.DataFrame) -> dict:
         "holdout_start":         holdout_start.strftime("%Y-%m"),
         "holdout_end":           df_train.index.max().strftime("%Y-%m"),
         "shock_target_start":    shock_start.strftime("%Y-%m"),
+        "wf_eval_start":         pd.Timestamp(WF_EVAL_START).strftime("%Y-%m"),
         "feature_cols":          FEATURE_COLS,
     }
 
@@ -210,82 +377,27 @@ def train(feature_store: pd.DataFrame) -> dict:
         shock = shock_mask(X_test.index, horizon, shock_start)
         pre   = ~shock
 
-        # Directional baselines — same holdout rows, horizon, and tie rule as
-        # dir_acc. Majority sees only the training pool; persistence sees only
-        # urea at t and t-horizon.
-        y_prev_tv   = df_train.loc[X_tv.index, "urea"].values
-        maj_dir     = majority_direction(y_tv.values, y_prev_tv)
-        actual_dir  = actual_direction(y_test.values, y_prev)
-        model_dir   = np.sign(test_preds - y_prev)
-        persist_dir = persistence_direction(feature_store["urea"], X_test.index, lookback_months=horizon)
-        majority_preds = np.full(len(X_test), maj_dir)
-
-        def _baseline_acc(pred: np.ndarray, mask: np.ndarray) -> float:
-            hits = directional_hits(actual_dir[mask], pred[mask])
-            return float(hits.mean()) if len(hits) else 0.5
-
-        def _window_metrics(mask: np.ndarray) -> dict:
-            return {
-                "rmse":    _rmse(y_test.values[mask], test_preds[mask]),
-                "mae":     float(mean_absolute_error(y_test.values[mask], test_preds[mask])),
-                "dir_acc": _directional_accuracy(y_test.values[mask], test_preds[mask], y_prev[mask]),
-                "clf_acc": float(np.mean(dir_preds[mask] == y_test_dir.values[mask])),
-                "dir_acc_majority":    _baseline_acc(majority_preds, mask),
-                "dir_acc_persistence": _baseline_acc(persist_dir, mask),
-            }
-
-        m_pre  = _window_metrics(pre)
-        m_full = _window_metrics(np.ones(len(X_test), dtype=bool))
-        m_shock = _window_metrics(shock) if shock.any() else None
-
-        # Headline (schema-stable) keys = pre-shock window.
-        metadata[f"test_rmse_t{horizon}"]    = m_pre["rmse"]
-        metadata[f"test_mae_t{horizon}"]     = m_pre["mae"]
-        metadata[f"test_dir_acc_t{horizon}"] = m_pre["dir_acc"]
-        metadata[f"test_clf_acc_t{horizon}"] = m_pre["clf_acc"]
-        metadata[f"n_test_preshock_t{horizon}"] = int(pre.sum())
-
-        # Headline baselines + block-bootstrap CIs (pre-shock window only; the
-        # shock bucket is too small for a meaningful interval).
-        bl = direction_accuracy_report(
-            actual_dir[pre],
-            {"model": model_dir[pre], "majority": majority_preds[pre], "persistence": persist_dir[pre]},
-            reference="model",
-            block_len=horizon,
-            n_resamples=BOOTSTRAP_N_RESAMPLES,
-            seed=BOOTSTRAP_SEED,
+        y_prev_tv = df_train.loc[X_tv.index, "urea"].values
+        maj_dir   = majority_direction(y_tv.values, y_prev_tv)
+        entries, ev = _holdout_metrics(
+            horizon=horizon,
+            suffix="",
+            y_true=y_test.values,
+            preds=test_preds,
+            y_prev=y_prev,
+            clf_pred=dir_preds,
+            clf_true=y_test_dir.values,
+            majority_preds=np.full(len(X_test), maj_dir),
+            persist_dir=persistence_direction(feature_store["urea"], X_test.index, lookback_months=horizon),
+            shock=shock,
         )
-        assert np.isclose(bl["methods"]["model"]["acc"], m_pre["dir_acc"]), (
-            "baseline report scored a different set of points than dir_acc"
-        )
-        metadata[f"test_dir_acc_coinflip_t{horizon}"]    = COIN_FLIP_ACC
-        metadata[f"test_dir_acc_majority_t{horizon}"]    = m_pre["dir_acc_majority"]
-        metadata[f"test_dir_acc_persistence_t{horizon}"] = m_pre["dir_acc_persistence"]
-        metadata[f"majority_direction_t{horizon}"]       = maj_dir
-        metadata[f"n_persistence_zero_change_t{horizon}"] = int((persist_dir[pre] == 0).sum())
-        metadata[f"test_up_rate_t{horizon}"]             = bl["up_rate"]
-        metadata[f"n_test_dir_scored_t{horizon}"]        = bl["n"]
-        metadata[f"n_effective_windows_t{horizon}"]      = bl["n_effective_windows"]
-        for name, ci_key in (("model", "test_dir_acc"),
-                             ("majority", "test_dir_acc_majority"),
-                             ("persistence", "test_dir_acc_persistence")):
-            metadata[f"{ci_key}_ci95_lo_t{horizon}"] = bl["methods"][name]["ci95_lo"]
-            metadata[f"{ci_key}_ci95_hi_t{horizon}"] = bl["methods"][name]["ci95_hi"]
-        for name, d in bl["diffs"].items():
-            metadata[f"test_dir_acc_diff_{name}_t{horizon}"]         = d["diff"]
-            metadata[f"test_dir_acc_diff_{name}_ci95_lo_t{horizon}"] = d["ci95_lo"]
-            metadata[f"test_dir_acc_diff_{name}_ci95_hi_t{horizon}"] = d["ci95_hi"]
-        metadata[f"n_test_shock_t{horizon}"]    = int(shock.sum())
+        metadata.update(entries)
+        metadata[f"majority_direction_t{horizon}"] = maj_dir
+        m_pre, m_full, m_shock, bl = ev["pre"], ev["full"], ev["shock"], ev["bl"]
 
-        for name, m in (("full", m_full), ("shock", m_shock)):
-            if m is None:
-                continue
-            metadata[f"test_rmse_{name}_t{horizon}"]    = m["rmse"]
-            metadata[f"test_mae_{name}_t{horizon}"]     = m["mae"]
-            metadata[f"test_dir_acc_{name}_t{horizon}"] = m["dir_acc"]
-            metadata[f"test_clf_acc_{name}_t{horizon}"] = m["clf_acc"]
-            metadata[f"test_dir_acc_majority_{name}_t{horizon}"]    = m["dir_acc_majority"]
-            metadata[f"test_dir_acc_persistence_{name}_t{horizon}"] = m["dir_acc_persistence"]
+        # Expanding-window walk-forward from WF_EVAL_START (*_wf_* keys).
+        wf_entries, wf = _walk_forward_eval(df_train, feature_store["urea"], horizon, shock_start)
+        metadata.update(wf_entries)
 
         # Monte Carlo residuals: pre-shock holdout residuals of the final model —
         # recent, unseen, and not distorted by the out-of-distribution shock months.
@@ -309,6 +421,10 @@ def train(feature_store: pd.DataFrame) -> dict:
             "dir_acc_persistence":    m_pre["dir_acc_persistence"],
             "dir_acc_ci95_lo":        bl["methods"]["model"]["ci95_lo"],
             "dir_acc_ci95_hi":        bl["methods"]["model"]["ci95_hi"],
+            "directional_acc_wf":     wf["pre"]["dir_acc"],
+            "dir_acc_persistence_wf": wf["pre"]["dir_acc_persistence"],
+            "test_rmse_wf":           wf["pre"]["rmse"],
+            "n_test_preshock_wf":     wf["bl"]["n"],
             "test_rmse_full":         m_full["rmse"],
             "test_rmse_shock":        m_shock["rmse"] if m_shock else None,
             "n_test_preshock":        int(pre.sum()),
@@ -342,18 +458,13 @@ def train(feature_store: pd.DataFrame) -> dict:
             f"shock rmse={'$' + format(m_shock['rmse'], '.1f') if m_shock else 'n/a'} "
             f"(n={int(shock.sum())})"
         )
+        print(f"      single-cutoff dir_acc baselines: {_format_baselines(bl)}")
         print(
-            f"      dir_acc baselines (pre-shock, block-bootstrap 95% CI, "
-            f"n={bl['n']}, ~{bl['n_effective_windows']:.0f} independent windows): "
-            + " | ".join(
-                f"{k} {v['acc']*100:.0f}% [{v['ci95_lo']*100:.0f}, {v['ci95_hi']*100:.0f}]"
-                for k, v in bl["methods"].items()
-            )
-            + " | " + " | ".join(
-                f"model-{k} {d['diff']*100:+.0f}pt [{d['ci95_lo']*100:+.0f}, {d['ci95_hi']*100:+.0f}]"
-                for k, d in bl["diffs"].items()
-            )
+            f"      walk-forward ({wf['n_folds']} refits from {WF_EVAL_START[:7]}): "
+            f"pre-shock rmse=${wf['pre']['rmse']:.1f} dir_acc={wf['pre']['dir_acc']*100:.0f}% "
+            f"clf_acc={wf['pre']['clf_acc']*100:.0f}%"
         )
+        print(f"      walk-forward dir_acc baselines: {_format_baselines(wf['bl'])}")
 
     meta_path = os.path.join(MODELS_DIR, "model_metadata.json")
     with open(meta_path, "w") as f:
