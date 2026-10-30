@@ -91,6 +91,20 @@ def _directional_accuracy(y_true, y_pred, y_prev):
     return float(np.mean(actual_dir[mask] == pred_dir[mask]))
 
 
+def walk_forward_cv_residuals(X: pd.DataFrame, y: pd.Series, weights: np.ndarray) -> np.ndarray:
+    """Out-of-sample residuals from TimeSeriesSplit(5, gap=1) inside the rows
+    given (the training pool). These set the served Monte Carlo band."""
+    tscv = TimeSeriesSplit(n_splits=5, gap=1)
+    residuals: list[float] = []
+    for tr_idx, vl_idx in tscv.split(X):
+        X_tr, X_vl = X.iloc[tr_idx], X.iloc[vl_idx]
+        y_tr, y_vl = y.iloc[tr_idx], y.iloc[vl_idx]
+        m = xgb.XGBRegressor(**XGB_PARAMS)
+        m.fit(X_tr, y_tr, sample_weight=weights[tr_idx], eval_set=[(X_vl, y_vl)], verbose=False)
+        residuals.extend((y_vl.values - m.predict(X_vl)).tolist())
+    return np.asarray(residuals)
+
+
 def fit_direction_classifier(X, target, urea, labels, sample_weight, params: dict | None = None):
     """Fit the direction classifier on rows with a defined direction only.
 
@@ -324,17 +338,7 @@ def train(feature_store: pd.DataFrame) -> dict:
 
         weights_tv = recency_weights(X_tv.index)
 
-        tscv = TimeSeriesSplit(n_splits=5, gap=1)
-        cv_residuals = []
-        for tr_idx, vl_idx in tscv.split(X_tv):
-            X_tr, X_vl = X_tv.iloc[tr_idx], X_tv.iloc[vl_idx]
-            y_tr, y_vl = y_tv.iloc[tr_idx], y_tv.iloc[vl_idx]
-            w_tr       = weights_tv[tr_idx]
-
-            m = xgb.XGBRegressor(**XGB_PARAMS)
-            m.fit(X_tr, y_tr, sample_weight=w_tr, eval_set=[(X_vl, y_vl)], verbose=False)
-            preds = m.predict(X_vl)
-            cv_residuals.extend((y_vl.values - preds).tolist())
+        cv_residuals = walk_forward_cv_residuals(X_tv, y_tv, weights_tv)
 
         # Evaluation regressor / classifier — fit on the training pool only,
         # so holdout metrics below are genuinely out-of-sample.

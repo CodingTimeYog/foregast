@@ -52,3 +52,14 @@ def walk_forward_origins(index: pd.DatetimeIndex, eval_start: pd.Timestamp) -> p
     """Expanding-window evaluation origins: every feature row on/after eval_start."""
     index = pd.DatetimeIndex(index)
     return index[index >= pd.Timestamp(eval_start)]
+
+
+def target_window_origins(
+    index: pd.DatetimeIndex, horizon: int, start: pd.Timestamp, target_end: pd.Timestamp
+) -> pd.DatetimeIndex:
+    """Origins on/after `start` whose target month (t + horizon) is strictly
+    before `target_end` — e.g. the dev window, purged per horizon so no score
+    uses an outcome at or after target_end."""
+    index = pd.DatetimeIndex(index)
+    keep = (index >= pd.Timestamp(start)) & (target_months(index, horizon) < pd.Timestamp(target_end))
+    return index[np.asarray(keep)]

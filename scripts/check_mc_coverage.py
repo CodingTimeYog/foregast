@@ -30,13 +30,17 @@ import sys
 import numpy as np
 import pandas as pd
 import xgboost as xgb
-from sklearn.model_selection import TimeSeriesSplit
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 
 from src.features.engineer import FEATURE_COLS, TARGET_COLS, load_feature_store  # noqa: E402
-from src.models.forecaster import HOLDOUT_START, SHOCK_TARGET_START, XGB_PARAMS  # noqa: E402
+from src.models.forecaster import (  # noqa: E402
+    HOLDOUT_START,
+    SHOCK_TARGET_START,
+    XGB_PARAMS,
+    walk_forward_cv_residuals,
+)
 from src.models.splits import holdout_split, recency_weights, shock_mask  # noqa: E402
 from src.simulation.monte_carlo import run_monte_carlo  # noqa: E402
 
@@ -69,23 +73,6 @@ def summarize_coverage(hits: int, n: int, widths: list[float]) -> dict:
     }
 
 
-def _walk_forward_cv_residuals(X_tv: pd.DataFrame, y_tv: pd.Series, weights_tv: np.ndarray) -> np.ndarray:
-    """Mirrors the CV loop in forecaster.train() exactly: 5-fold TimeSeriesSplit
-    (gap=1) fit entirely within the training pool. Never touches the holdout."""
-    tscv = TimeSeriesSplit(n_splits=5, gap=1)
-    residuals = []
-    for tr_idx, vl_idx in tscv.split(X_tv):
-        X_tr, X_vl = X_tv.iloc[tr_idx], X_tv.iloc[vl_idx]
-        y_tr, y_vl = y_tv.iloc[tr_idx], y_tv.iloc[vl_idx]
-        w_tr = weights_tv[tr_idx]
-
-        m = xgb.XGBRegressor(**XGB_PARAMS)
-        m.fit(X_tr, y_tr, sample_weight=w_tr, eval_set=[(X_vl, y_vl)], verbose=False)
-        preds = m.predict(X_vl)
-        residuals.extend((y_vl.values - preds).tolist())
-    return np.asarray(residuals)
-
-
 def check_coverage(n_simulations: int = 10_000) -> dict:
     df = load_feature_store().dropna(subset=FEATURE_COLS + TARGET_COLS).copy()
     X_all = df[FEATURE_COLS]
@@ -106,7 +93,7 @@ def check_coverage(n_simulations: int = 10_000) -> dict:
 
         # Residual source for the bands under test: training-pool-only,
         # walk-forward. Never sees the holdout being scored below.
-        cv_residuals = _walk_forward_cv_residuals(X_tv, y_tv, weights_tv)
+        cv_residuals = walk_forward_cv_residuals(X_tv, y_tv, weights_tv)
         cv_mean = float(cv_residuals.mean())
         cv_std = float(cv_residuals.std())
 
