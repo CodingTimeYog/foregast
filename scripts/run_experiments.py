@@ -33,8 +33,10 @@ from src.models.forecaster import (  # noqa: E402
     SHOCK_TARGET_START,
     XGB_CLF_PARAMS,
     XGB_PARAMS,
+    _clf_accuracy,
     _directional_accuracy,
     _rmse,
+    fit_direction_classifier,
 )
 from src.models.splits import holdout_split, recency_weights, shock_mask  # noqa: E402
 
@@ -67,8 +69,10 @@ def sweep(n_seeds: int) -> None:
 
             model = xgb.XGBRegressor(**{**XGB_PARAMS, "random_state": seed})
             model.fit(X_tv, y_tv, sample_weight=w)
-            clf = xgb.XGBClassifier(**{**XGB_CLF_PARAMS, "random_state": seed})
-            clf.fit(X_tv, y_tv_cl, sample_weight=w)
+            clf = fit_direction_classifier(
+                X_tv, y_tv, df.loc[X_tv.index, "urea"], y_tv_cl, w,
+                params={**XGB_CLF_PARAMS, "random_state": seed},
+            )
 
             test_preds = model.predict(X_test)
             dir_preds  = clf.predict(X_test)
@@ -79,9 +83,9 @@ def sweep(n_seeds: int) -> None:
             results[horizon]["dir_acc"].append(
                 _directional_accuracy(y_test.values[pre], test_preds[pre], y_prev[pre])
             )
-            results[horizon]["clf_acc"].append(
-                float(np.mean(dir_preds[pre] == y_test_dir.values[pre]))
-            )
+            results[horizon]["clf_acc"].append(_clf_accuracy(
+                dir_preds[pre], y_test_dir.values[pre], np.sign(y_test.values[pre] - y_prev[pre])
+            ))
         print("done")
 
     print(f"\nPre-shock holdout metric spread across {n_seeds} seeds")

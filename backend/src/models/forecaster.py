@@ -91,6 +91,28 @@ def _directional_accuracy(y_true, y_pred, y_prev):
     return float(np.mean(actual_dir[mask] == pred_dir[mask]))
 
 
+def fit_direction_classifier(X, target, urea, labels, sample_weight, params: dict | None = None):
+    """Fit the direction classifier on rows with a defined direction only.
+
+    A row whose target equals urea at t has no direction, so it is dropped
+    from training. That is the same tie rule _directional_accuracy uses when
+    scoring. (dir_t{h} labels such rows 0/"down"; training on them taught the
+    classifier that a flat month is a fall.)"""
+    keep = np.asarray(target) != np.asarray(urea)
+    return xgb.XGBClassifier(**(params or XGB_CLF_PARAMS)).fit(
+        X[keep], labels[keep], sample_weight=np.asarray(sample_weight)[keep]
+    )
+
+
+def _clf_accuracy(clf_pred, clf_true, actual_dir) -> float:
+    """Classifier accuracy with the same tie rule as _directional_accuracy:
+    points whose actual change is exactly 0 are not scored."""
+    scored = np.asarray(actual_dir) != 0
+    if not scored.any():
+        return 0.5
+    return float(np.mean(np.asarray(clf_pred)[scored] == np.asarray(clf_true)[scored]))
+
+
 def _holdout_metrics(
     *,
     horizon: int,
@@ -125,7 +147,7 @@ def _holdout_metrics(
             "rmse":    _rmse(y_true[mask], preds[mask]),
             "mae":     float(mean_absolute_error(y_true[mask], preds[mask])),
             "dir_acc": _directional_accuracy(y_true[mask], preds[mask], y_prev[mask]),
-            "clf_acc": float(np.mean(clf_pred[mask] == clf_true[mask])),
+            "clf_acc": _clf_accuracy(clf_pred[mask], clf_true[mask], actual_dir[mask]),
             "dir_acc_majority":    _baseline_acc(majority_preds, mask),
             "dir_acc_persistence": _baseline_acc(persist_dir, mask),
         }
@@ -202,7 +224,11 @@ def _format_baselines(bl: dict) -> str:
 
 def add_direction_labels(df: pd.DataFrame) -> pd.DataFrame:
     """Add dir_t{h} classifier labels: did urea rise between now and the
-    target month? (Ties count as 0 — see the tie-label follow-up.)"""
+    target month? Ties (no change) are labelled 0 here; production training
+    and scoring drop them (fit_direction_classifier, _clf_accuracy). The
+    pre-registered experiment in scripts/run_direction_experiment.py uses
+    these labels as-is, as its protocol specifies, so this function is
+    unchanged."""
     for horizon in [1, 2, 3]:
         df.loc[:, f"dir_t{horizon}"] = (df[f"target_urea_t{horizon}"] > df["urea"]).astype(int)
     return df
@@ -313,8 +339,9 @@ def train(feature_store: pd.DataFrame) -> dict:
         model = xgb.XGBRegressor(**XGB_PARAMS)
         model.fit(X_tv, y_tv, sample_weight=weights_tv)
 
-        clf = xgb.XGBClassifier(**XGB_CLF_PARAMS)
-        clf.fit(X_tv, y_tv_cl, sample_weight=weights_tv)
+        clf = fit_direction_classifier(
+            X_tv, y_tv, df_train.loc[X_tv.index, "urea"], y_tv_cl, weights_tv
+        )
 
 # --- Evaluate on the chronological holdout ---
         test_preds  = model.predict(X_test)
@@ -384,8 +411,7 @@ def train(feature_store: pd.DataFrame) -> dict:
 
         model = xgb.XGBRegressor(**XGB_PARAMS)
         model.fit(X, y_reg, sample_weight=weights_all)
-        clf = xgb.XGBClassifier(**XGB_CLF_PARAMS)
-        clf.fit(X, y_clf, sample_weight=weights_all)
+        clf = fit_direction_classifier(X, y_reg, df_train["urea"], y_clf, weights_all)
 
         with open(os.path.join(MODELS_DIR, f"xgb_urea_t{horizon}.pkl"), "wb") as f:
             pickle.dump(model, f)

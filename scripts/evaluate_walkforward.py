@@ -37,11 +37,11 @@ from src.features.engineer import FEATURE_COLS, TARGET_COLS, load_feature_store 
 from src.models.baselines import majority_direction, persistence_direction  # noqa: E402
 from src.models.forecaster import (  # noqa: E402
     SHOCK_TARGET_START,
-    XGB_CLF_PARAMS,
     XGB_PARAMS,
     _format_baselines,
     _holdout_metrics,
     add_direction_labels,
+    fit_direction_classifier,
 )
 from src.models.splits import (  # noqa: E402
     purged_train_mask,
@@ -82,7 +82,9 @@ def _xgb_reg_and_clf(horizon: int):
     def fit_predict(train_rows: pd.DataFrame, row: pd.DataFrame, w: np.ndarray) -> dict:
         X = train_rows[FEATURE_COLS]
         reg = xgb.XGBRegressor(**XGB_PARAMS).fit(X, train_rows[f"target_urea_t{horizon}"], sample_weight=w)
-        clf = xgb.XGBClassifier(**XGB_CLF_PARAMS).fit(X, train_rows[f"dir_t{horizon}"], sample_weight=w)
+        clf = fit_direction_classifier(
+            X, train_rows[f"target_urea_t{horizon}"], train_rows["urea"], train_rows[f"dir_t{horizon}"], w
+        )
         return {
             "pred": float(reg.predict(row[FEATURE_COLS])[0]),
             "clf_pred": int(clf.predict(row[FEATURE_COLS])[0]),
