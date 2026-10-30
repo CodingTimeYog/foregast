@@ -24,13 +24,7 @@ from src.models.baselines import (
     majority_direction,
     persistence_direction,
 )
-from src.models.splits import (
-    holdout_split,
-    purged_train_mask,
-    recency_weights,
-    shock_mask,
-    walk_forward_origins,
-)
+from src.models.splits import holdout_split, recency_weights, shock_mask
 
 _THIS      = os.path.dirname(os.path.abspath(__file__))
 ROOT       = os.path.normpath(os.path.join(_THIS, "..", "..", ".."))
@@ -53,11 +47,6 @@ SHOCK_TARGET_START = "2026-01-01"
 # horizon in months (overlapping h-month windows), set per horizon in train().
 BOOTSTRAP_N_RESAMPLES = 2000
 BOOTSTRAP_SEED        = 42
-
-# Expanding-window walk-forward evaluation: one refit per origin month from
-# here on. Fixed at 2015-01 BEFORE any walk-forward result was seen, so the
-# start date is not chosen to flatter the metric. Do not tune it.
-WF_EVAL_START = "2015-01-01"
 
 # n_jobs=1 for reproducibility. XGBoost's multithreaded histogram building
 # sums floats in an order that depends on the thread count, so the fitted trees
@@ -197,48 +186,6 @@ def _holdout_metrics(
     return out, {"pre": m_pre, "full": m_full, "shock": m_shock, "bl": bl}
 
 
-def _walk_forward_eval(
-    df_train: pd.DataFrame, urea: pd.Series, horizon: int, shock_start: pd.Timestamp
-) -> tuple[dict, dict]:
-    """Expanding-window walk-forward. For each origin t from WF_EVAL_START:
-    refit the regressor and classifier on rows whose target month is strictly
-    before t (the same per-horizon purge as the single cutoff), with recency
-    weights over that fold's rows, predict row t, and recompute the majority
-    direction from that fold's training rows only. One refit per origin."""
-    X     = df_train[FEATURE_COLS]
-    y_reg = df_train[f"target_urea_t{horizon}"]
-    y_clf = df_train[f"dir_t{horizon}"]
-    origins = walk_forward_origins(X.index, pd.Timestamp(WF_EVAL_START))
-
-    preds, clf_pred, maj = [], [], []
-    for origin in origins:
-        tr = purged_train_mask(X.index, horizon, origin)
-        w  = recency_weights(X.index[tr])
-        reg = xgb.XGBRegressor(**XGB_PARAMS).fit(X[tr], y_reg[tr], sample_weight=w)
-        clf = xgb.XGBClassifier(**XGB_CLF_PARAMS).fit(X[tr], y_clf[tr], sample_weight=w)
-        row = X.loc[[origin]]
-        preds.append(float(reg.predict(row)[0]))
-        clf_pred.append(int(clf.predict(row)[0]))
-        maj.append(majority_direction(y_reg[tr].values, df_train.loc[X.index[tr], "urea"].values))
-
-    entries, ev = _holdout_metrics(
-        horizon=horizon,
-        suffix="_wf",
-        y_true=y_reg.loc[origins].values,
-        preds=np.asarray(preds),
-        y_prev=df_train.loc[origins, "urea"].values,
-        clf_pred=np.asarray(clf_pred),
-        clf_true=y_clf.loc[origins].values,
-        majority_preds=np.asarray(maj),
-        persist_dir=persistence_direction(urea, origins, lookback_months=horizon),
-        shock=shock_mask(origins, horizon, shock_start),
-    )
-    entries[f"wf_n_folds_t{horizon}"] = len(origins)
-    entries[f"wf_majority_up_share_t{horizon}"] = float(np.mean(np.asarray(maj) > 0))
-    ev["n_folds"] = len(origins)
-    return entries, ev
-
-
 def _format_baselines(bl: dict) -> str:
     return (
         f"n={bl['n']}, ~{bl['n_effective_windows']:.0f} independent windows | "
@@ -251,6 +198,14 @@ def _format_baselines(bl: dict) -> str:
             for k, d in bl["diffs"].items()
         )
     )
+
+
+def add_direction_labels(df: pd.DataFrame) -> pd.DataFrame:
+    """Add dir_t{h} classifier labels: did urea rise between now and the
+    target month? (Ties count as 0 — see the tie-label follow-up.)"""
+    for horizon in [1, 2, 3]:
+        df.loc[:, f"dir_t{horizon}"] = (df[f"target_urea_t{horizon}"] > df["urea"]).astype(int)
+    return df
 
 
 def train(feature_store: pd.DataFrame) -> dict:
@@ -276,9 +231,8 @@ def train(feature_store: pd.DataFrame) -> dict:
     moving-block bootstrap CIs (block = horizon) for the model, each baseline,
     and the paired model-minus-baseline differences.
 
-    Walk-forward evaluation (*_wf_* keys): an expanding-window refit per
-    origin month from WF_EVAL_START, scored with the same metrics, baselines
-    and bootstrap as the single cutoff. The single-cutoff keys are unchanged.
+    Expanding-window walk-forward evaluation is an offline job, not part of
+    this serving refresh: see scripts/evaluate_walkforward.py.
 
     Walk-forward CV (TimeSeriesSplit, 5 folds) runs inside the training pool;
     its residual stats are stored as cv_residual_* for reference. The
@@ -299,11 +253,7 @@ def train(feature_store: pd.DataFrame) -> dict:
     df_train = feature_store.dropna(subset=FEATURE_COLS + TARGET_COLS).copy()
 
     # Direction labels: did urea rise between now and the target month?
-    for horizon in [1, 2, 3]:
-        target_col = f"target_urea_t{horizon}"
-        df_train.loc[:, f"dir_t{horizon}"] = (
-            df_train[target_col] > df_train["urea"]
-        ).astype(int)
+    add_direction_labels(df_train)
 
     holdout_start = pd.Timestamp(HOLDOUT_START)
     shock_start   = pd.Timestamp(SHOCK_TARGET_START)
@@ -315,7 +265,6 @@ def train(feature_store: pd.DataFrame) -> dict:
         "holdout_start":         holdout_start.strftime("%Y-%m"),
         "holdout_end":           df_train.index.max().strftime("%Y-%m"),
         "shock_target_start":    shock_start.strftime("%Y-%m"),
-        "wf_eval_start":         pd.Timestamp(WF_EVAL_START).strftime("%Y-%m"),
         "feature_cols":          FEATURE_COLS,
     }
 
@@ -395,10 +344,6 @@ def train(feature_store: pd.DataFrame) -> dict:
         metadata[f"majority_direction_t{horizon}"] = maj_dir
         m_pre, m_full, m_shock, bl = ev["pre"], ev["full"], ev["shock"], ev["bl"]
 
-        # Expanding-window walk-forward from WF_EVAL_START (*_wf_* keys).
-        wf_entries, wf = _walk_forward_eval(df_train, feature_store["urea"], horizon, shock_start)
-        metadata.update(wf_entries)
-
         # Monte Carlo residuals: pre-shock holdout residuals of the final model —
         # recent, unseen, and not distorted by the out-of-distribution shock months.
         mc_residuals = y_test.values[pre] - test_preds[pre]
@@ -421,10 +366,6 @@ def train(feature_store: pd.DataFrame) -> dict:
             "dir_acc_persistence":    m_pre["dir_acc_persistence"],
             "dir_acc_ci95_lo":        bl["methods"]["model"]["ci95_lo"],
             "dir_acc_ci95_hi":        bl["methods"]["model"]["ci95_hi"],
-            "directional_acc_wf":     wf["pre"]["dir_acc"],
-            "dir_acc_persistence_wf": wf["pre"]["dir_acc_persistence"],
-            "test_rmse_wf":           wf["pre"]["rmse"],
-            "n_test_preshock_wf":     wf["bl"]["n"],
             "test_rmse_full":         m_full["rmse"],
             "test_rmse_shock":        m_shock["rmse"] if m_shock else None,
             "n_test_preshock":        int(pre.sum()),
@@ -458,13 +399,7 @@ def train(feature_store: pd.DataFrame) -> dict:
             f"shock rmse={'$' + format(m_shock['rmse'], '.1f') if m_shock else 'n/a'} "
             f"(n={int(shock.sum())})"
         )
-        print(f"      single-cutoff dir_acc baselines: {_format_baselines(bl)}")
-        print(
-            f"      walk-forward ({wf['n_folds']} refits from {WF_EVAL_START[:7]}): "
-            f"pre-shock rmse=${wf['pre']['rmse']:.1f} dir_acc={wf['pre']['dir_acc']*100:.0f}% "
-            f"clf_acc={wf['pre']['clf_acc']*100:.0f}%"
-        )
-        print(f"      walk-forward dir_acc baselines: {_format_baselines(wf['bl'])}")
+        print(f"      dir_acc baselines: {_format_baselines(bl)}")
 
     meta_path = os.path.join(MODELS_DIR, "model_metadata.json")
     with open(meta_path, "w") as f:

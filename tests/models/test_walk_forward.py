@@ -1,4 +1,4 @@
-"""Walk-forward evaluation leakage tests.
+"""Walk-forward evaluation leakage tests (scripts/evaluate_walkforward.py).
 
 XGBoost is replaced by fakes that record what each fold was trained on and
 predict the mean of their training targets, so a prediction is a direct
@@ -11,12 +11,20 @@ function of the fold's training data. That makes two checks possible:
 
 from __future__ import annotations
 
+import os
+import sys
+
 import numpy as np
 import pandas as pd
 import pytest
 
-import src.models.forecaster as forecaster
 from src.features.engineer import FEATURE_COLS
+
+_SCRIPTS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+import evaluate_walkforward as wf  # noqa: E402
 
 
 class _FakeModel:
@@ -31,16 +39,19 @@ class _FakeModel:
         return self
 
     def predict(self, X):
-        self.predicted_index = X.index
         return np.full(len(X), self._mean)
+
+    def predict_proba(self, X):
+        p = min(max(self._mean, 0.0), 1.0)
+        return np.tile([1 - p, p], (len(X), 1))
 
 
 @pytest.fixture
 def fake_xgb(monkeypatch):
     _FakeModel.fits = []
-    monkeypatch.setattr(forecaster.xgb, "XGBRegressor", _FakeModel)
-    monkeypatch.setattr(forecaster.xgb, "XGBClassifier", _FakeModel)
-    monkeypatch.setattr(forecaster, "WF_EVAL_START", "2015-01-01")
+    monkeypatch.setattr(wf.xgb, "XGBRegressor", _FakeModel)
+    monkeypatch.setattr(wf.xgb, "XGBClassifier", _FakeModel)
+    monkeypatch.setattr(wf, "WF_EVAL_START", "2015-01-01")
     return _FakeModel
 
 
@@ -59,7 +70,7 @@ def _df_train(horizon: int, seed: int = 0) -> tuple[pd.DataFrame, pd.Series]:
 @pytest.mark.parametrize("horizon", [1, 2, 3])
 def test_every_fold_trains_only_on_targets_known_before_origin(fake_xgb, horizon):
     df, urea = _df_train(horizon)
-    forecaster._walk_forward_eval(df, urea, horizon, pd.Timestamp("2030-01-01"))
+    wf.walk_forward_eval(df, urea, horizon, pd.Timestamp("2030-01-01"))
 
     origins = df.index[df.index >= pd.Timestamp("2015-01-01")]
     reg_fits = fake_xgb.fits[0::2]                    # regressor, classifier alternate
@@ -81,17 +92,17 @@ def test_walk_forward_predictions_ignore_targets_unknown_at_origin(fake_xgb, mon
     """Perturb every target whose month is on/after a cutoff origin T. Any
     prediction or majority call at an origin <= T must be unchanged."""
     captured = {}
-    real = forecaster._holdout_metrics
+    real = wf._holdout_metrics
 
     def _spy(**kw):
         captured[kw["suffix"]] = kw
         return real(**kw)
 
-    monkeypatch.setattr(forecaster, "_holdout_metrics", _spy)
+    monkeypatch.setattr(wf, "_holdout_metrics", _spy)
 
     df, urea = _df_train(horizon)
     cutoff = pd.Timestamp("2016-01-01")
-    forecaster._walk_forward_eval(df, urea, horizon, pd.Timestamp("2030-01-01"))
+    wf.walk_forward_eval(df, urea, horizon, pd.Timestamp("2030-01-01"))
     base = captured["_wf"]
 
     pert = df.copy()
@@ -99,7 +110,7 @@ def test_walk_forward_predictions_ignore_targets_unknown_at_origin(fake_xgb, mon
     col = f"target_urea_t{horizon}"
     pert.loc[unknown, col] = pert.loc[unknown, col] - 1e6       # flips every unknown direction
     pert.loc[unknown, f"dir_t{horizon}"] = 0
-    forecaster._walk_forward_eval(pert, urea, horizon, pd.Timestamp("2030-01-01"))
+    wf.walk_forward_eval(pert, urea, horizon, pd.Timestamp("2030-01-01"))
     got = captured["_wf"]
 
     origins = df.index[df.index >= pd.Timestamp("2015-01-01")]
