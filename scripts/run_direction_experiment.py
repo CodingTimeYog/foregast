@@ -1,11 +1,15 @@
 """
 Pre-registered direction-model experiment — docs/experiment_protocol.md.
 
-DEV STAGE ONLY. Every row whose target month is 2022-01 or later is dropped
-before any fitting or scoring, so no 2022+ outcome can influence (or be
-seen in) these results. The final test (C3) is a separate, one-shot step
-run only after the dev selection is approved, so this script has no
-code path that scores it.
+Two stages:
+  --stage dev   (default) Every row whose target month is 2022-01 or later
+                is dropped before any fitting or scoring, so no 2022+
+                outcome can influence (or be seen in) these results.
+  --stage final The one-shot final test (protocol step C3). It evaluates ONLY
+                the model the dev stage selected for each horizon, read from
+                the committed docs/direction_experiment_dev.json, on origins
+                2022-01 -> latest pre-shock. Run once, after the dev
+                selection is approved. Do not re-run it to try alternatives.
 
 Candidates (all walk-forward, one refit per origin, fixed hyperparameters):
   E0  XGBoost regressor, direction = sign(yhat - urea_t)   accuracy only
@@ -15,7 +19,8 @@ Candidates (all walk-forward, one refit per origin, fixed hyperparameters):
   E4  E2 with abstention when |p - 0.5| < ABSTAIN_BAND     not eligible
 
 Usage (from project root):
-    python scripts/run_direction_experiment.py
+    python scripts/run_direction_experiment.py                  # dev
+    python scripts/run_direction_experiment.py --stage final    # once, after approval
 """
 
 import argparse
@@ -48,6 +53,7 @@ from src.models.baselines import (  # noqa: E402
 from src.models.forecaster import (  # noqa: E402
     BOOTSTRAP_N_RESAMPLES,
     BOOTSTRAP_SEED,
+    SHOCK_TARGET_START,
     XGB_CLF_PARAMS,
     XGB_PARAMS,
     add_direction_labels,
@@ -56,6 +62,7 @@ from src.models.splits import target_months, walk_forward_origins  # noqa: E402
 
 # ── Pre-registered constants (docs/experiment_protocol.md) — do not edit ──────
 DEV_TARGET_END = pd.Timestamp("2022-01-01")     # dev targets strictly before this
+FINAL_START    = pd.Timestamp("2022-01-01")     # first final-test origin
 
 SMALL_FEATURES = [
     "urea_mom_1m", "urea_mom_3m", "urea_zscore_12m",
@@ -249,14 +256,130 @@ def run_dev(df_train: pd.DataFrame, horizon: int) -> dict:
     return scores
 
 
+# ── Final test (protocol step C3) ──────────────────────────────────────────────
+
+def final_frame(df_train: pd.DataFrame, horizon: int) -> tuple[pd.DataFrame, pd.DatetimeIndex]:
+    """Final-test origins: FINAL_START -> latest origin whose target month is
+    before the shock window. Rows with a shock-window target are dropped
+    entirely, so the 2026 out-of-distribution stretch never enters."""
+    pre_shock = np.asarray(target_months(df_train.index, horizon) < pd.Timestamp(SHOCK_TARGET_START))
+    df_final = df_train[pre_shock]
+    origins = df_final.index[df_final.index >= FINAL_START]
+    return df_final, origins
+
+
+def score_final(
+    actual: np.ndarray,
+    dirs: dict[str, np.ndarray],
+    probs: dict[str, np.ndarray],
+    selected: str,
+    horizon: int,
+) -> dict:
+    """Accuracy + CI per method, Brier for the selected model if it has
+    probabilities, and paired diffs of the selected model vs each baseline
+    (persistence vs majority when persistence is the selected model)."""
+    scored = actual != 0
+    a = actual[scored]
+    idx = block_bootstrap_indices(len(a), horizon, BOOTSTRAP_N_RESAMPLES, BOOTSTRAP_SEED)
+    hits = {k: (d[scored] == a).astype(float) for k, d in dirs.items()}
+    boot = {k: h[idx].mean(axis=1) for k, h in hits.items()}
+
+    out: dict = {
+        "selected": selected,
+        "n": int(scored.sum()),
+        "n_effective_windows": scored.sum() / horizon,
+        "up_rate": float(np.mean(a > 0)),
+        "n_persistence_zero_change": int((dirs["persistence"][scored] == 0).sum()),
+        "methods": {k: {"acc": float(h.mean()), "acc_ci95": _ci95(boot[k])} for k, h in hits.items()},
+        "diffs": {},
+    }
+    out["methods"]["coin_flip"] = {"acc": COIN_FLIP_ACC}
+    if selected in probs:
+        out["methods"][selected]["brier"] = brier_score(probs[selected], actual)
+    for base in [k for k in dirs if k != selected]:
+        out["diffs"][f"{selected}_minus_{base}"] = {
+            "diff": float(hits[selected].mean() - hits[base].mean()),
+            "ci95": _ci95(boot[selected] - boot[base]),
+        }
+    return out
+
+
+def run_final(df_train: pd.DataFrame, horizon: int, selected: str) -> dict:
+    df_final, origins = final_frame(df_train, horizon)
+    dirs: dict[str, np.ndarray] = {}
+    probs: dict[str, np.ndarray] = {}
+    if selected == "persistence":
+        # No model to fit; the loop still recomputes the per-fold majority.
+        _, maj = walk_forward(df_final, horizon, origins, lambda train_rows, row, w: {})
+    else:
+        outs, maj = walk_forward(df_final, horizon, origins, candidate_fit_predict(selected, horizon))
+        dirs[selected] = np.asarray([o["dir"] for o in outs])
+        if CANDIDATES[selected][2] == "classifier":
+            probs[selected] = np.asarray([o["prob_up"] for o in outs])
+    dirs["persistence"] = persistence_direction(df_final["urea"], origins, lookback_months=horizon)
+    dirs["majority"] = maj.astype(float)
+
+    actual = actual_direction(
+        df_final.loc[origins, f"target_urea_t{horizon}"].values, df_final.loc[origins, "urea"].values
+    )
+    r = score_final(actual, dirs, probs, selected, horizon)
+    r["origins"] = [origins.min().strftime("%Y-%m"), origins.max().strftime("%Y-%m")]
+    r["n_origins"] = len(origins)
+    return r
+
+
 def _fmt(x: float) -> str:
     return f"{x*100:.1f}"
 
 
+def _main_final(out_path: str) -> int:
+    dev = json.load(open(os.path.join(ROOT, "docs", "direction_experiment_dev.json")))
+    selections = {h: r["selection"]["selected"] for h, r in dev["results"].items()}
+
+    t0 = time.perf_counter()
+    fs = load_feature_store()
+    df_train = add_direction_labels(fs.dropna(subset=FEATURE_COLS + TARGET_COLS).copy())
+
+    results = {}
+    for h in (1, 2, 3):
+        r = run_final(df_train, h, selections[f"t{h}"])
+        results[f"t{h}"] = r
+        print(f"\n=== t{h} FINAL | selected {r['selected']} | origins {r['origins'][0]} -> {r['origins'][1]} "
+              f"| n={r['n']} (~{r['n_effective_windows']:.0f} independent) | up-rate {_fmt(r['up_rate'])}% ===")
+        for k, m in r["methods"].items():
+            if "acc_ci95" in m:
+                line = f"  {k:12s} acc {_fmt(m['acc'])} [{_fmt(m['acc_ci95'][0])}, {_fmt(m['acc_ci95'][1])}]"
+                if "brier" in m:
+                    line += f"  brier {m['brier']:.4f}"
+                print(line)
+        for k, d in r["diffs"].items():
+            print(f"  {k:28s} {d['diff']*100:+.1f} [{d['ci95'][0]*100:+.1f}, {d['ci95'][1]*100:+.1f}]")
+    runtime = time.perf_counter() - t0
+    print(f"\nruntime: {runtime:.0f}s")
+
+    payload = {
+        "generated_by": "scripts/run_direction_experiment.py --stage final",
+        "protocol": "docs/experiment_protocol.md",
+        "stage": "final",
+        "selections_from": "docs/direction_experiment_dev.json",
+        "final_start": FINAL_START.strftime("%Y-%m"),
+        "runtime_seconds": round(runtime, 1),
+        "results": results,
+    }
+    with open(out_path, "w") as f:
+        json.dump(payload, f, indent=2)
+    print(f"Wrote {out_path}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out", default=os.path.join(ROOT, "docs", "direction_experiment_dev.json"))
+    parser.add_argument("--stage", choices=("dev", "final"), default="dev")
+    parser.add_argument("--out", default=None)
     args = parser.parse_args()
+    if args.stage == "final":
+        return _main_final(args.out or os.path.join(ROOT, "docs", "direction_experiment_final.json"))
+    args.out = args.out or os.path.join(ROOT, "docs", "direction_experiment_dev.json")
 
     t0 = time.perf_counter()
     fs = load_feature_store()

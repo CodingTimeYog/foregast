@@ -201,3 +201,54 @@ def test_select_picks_lowest_brier_among_candidates_that_clear_the_bar():
     scores = {"methods": {"E1": m(0.01, 0.24), "E2": m(-0.05, 0.20), "E3": m(0.02, 0.22)}}
     # E2 has the lowest Brier but does not clear the bar; E3 is the best that does.
     assert rde.select(scores) == {"selected": "E3", "cleared_bar": ["E1", "E3"]}
+
+
+# ── 5. Final stage: window, shock exclusion, selected model only ─────────────
+
+def _frame_to_2026() -> pd.DataFrame:
+    idx = pd.date_range("2013-01-01", "2026-06-01", freq="MS")
+    rng = np.random.default_rng(4)
+    urea = pd.Series(400 + rng.normal(0, 20, len(idx)).cumsum(), index=idx)
+    df = pd.DataFrame(rng.normal(size=(len(idx), len(FEATURE_COLS))), index=idx, columns=FEATURE_COLS)
+    df["urea"] = urea
+    for h in (1, 2, 3):
+        df[f"target_urea_t{h}"] = urea.shift(-h)
+    return add_direction_labels(df.dropna())
+
+
+@pytest.mark.parametrize("horizon", [1, 2, 3])
+def test_final_frame_is_2022_to_last_preshock_origin(horizon):
+    df_final, origins = rde.final_frame(_frame_to_2026(), horizon)
+    assert origins.min() == pd.Timestamp("2022-01-01")
+    assert origins.max() == pd.Timestamp("2025-12-01") - pd.DateOffset(months=horizon)
+    assert (df_final.index + pd.DateOffset(months=horizon)).max() < pd.Timestamp("2026-01-01")
+
+
+@pytest.mark.parametrize("selected", ["E2", "persistence"])
+def test_run_final_fits_only_the_selected_model_on_past_targets(monkeypatch, selected):
+    fitted = []
+
+    def _recording_fit(name):
+        def _fit(train_rows, w, horizon):
+            fitted.append((name, train_rows.index.max() + pd.DateOffset(months=horizon)))
+
+            class _M:
+                def predict_proba(self, X):
+                    return np.tile([0.3, 0.7], (len(X), 1))
+            return _M()
+        return _fit
+
+    monkeypatch.setattr(rde, "CANDIDATES", {
+        n: (_recording_fit(n), FEATURE_COLS, "classifier") for n in ("E0", "E1", "E2", "E3")
+    })
+    r = rde.run_final(_frame_to_2026(), horizon=2, selected=selected)
+
+    assert {name for name, _ in fitted} == ({"E2"} if selected == "E2" else set())
+    assert all(t < pd.Timestamp("2026-01-01") for _, t in fitted)
+    assert r["selected"] == selected and r["origins"][0] == "2022-01"
+    assert set(r["methods"]) >= {"persistence", "majority", "coin_flip"}
+    if selected == "E2":
+        assert "brier" in r["methods"]["E2"]
+        assert set(r["diffs"]) == {"E2_minus_persistence", "E2_minus_majority"}
+    else:
+        assert set(r["diffs"]) == {"persistence_minus_majority"}
