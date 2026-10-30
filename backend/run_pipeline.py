@@ -22,6 +22,7 @@ from src.ingestion.pipeline import load_full_history
 from src.features.engineer import load_feature_store, FEATURE_COLS, TARGET_COLS
 from src.models.bands import served_band
 from src.models.forecaster import load_models, predict
+from src.simulation.monte_carlo import run_monte_carlo
 from src.signals.engine import generate_signal
 
 print("=== Gas Forecast Pipeline ===\n")
@@ -75,6 +76,14 @@ print(f"     Prob rising: {mc['prob_rising_t2']*100:.0f}%")
 # not the model point forecast, so the BUY/WAIT call matches what is shown.
 # The model point forecast is kept in model_metadata for reference.
 model_point = {"t1": point["t1"], "t2": point["t2"], "t3": point["t3"], "pct_change_t2": pct_change_t2}
+# The model's own band + direction probabilities, logged alongside the served
+# values (scripts/log_forecast.py) so both can be scored prospectively.
+model_mc = run_monte_carlo(forecast, metadata)
+model_reference = {
+    **{f"point_t{h}": point[f"t{h}"] for h in (1, 2, 3)},
+    **{f"{q}_t{h}": model_mc[f"{q}_t{h}"] for h in (1, 2, 3) for q in ("p10", "p50", "p90")},
+    **{f"prob_up_t{h}": point.get(f"prob_up_t{h}") for h in (1, 2, 3)},
+}
 if mc["band_method"] == "naive":
     forecast["pct_change_t2"] = (mc["p50_t2"] - current_urea) / current_urea
 
@@ -130,6 +139,9 @@ cache = {
 
     # Which band is served: "naive" (historical changes) or "model" (Monte Carlo).
     "band_method": mc["band_method"],
+
+    # Not served: the model's point, Monte Carlo band and classifier P(up).
+    "model_reference": model_reference,
 
     # Full served-band result for /api/monte-carlo
     "monte_carlo": {k: v for k, v in mc.items() if k not in ("sim_t2_distribution", "band_method")},
