@@ -4,7 +4,7 @@
 
 Forecasting urea (and DAP) fertilizer prices 1–3 months ahead from natural-gas market signals, served as a probabilistic buy/wait recommendation for farmers. Built end-to-end: a data pipeline landing in Postgres, a dbt-modeled analytics mart, an XGBoost + Monte Carlo forecasting layer, and a FastAPI inference service behind a Streamlit app.
 
-> Thesis: natural gas is the dominant feedstock for nitrogen fertilizer, and Henry Hub price movements lead urea by roughly 4–6 months. foreGASt turns that lead-lag relationship into a probabilistic forecast with explicit, backtested uncertainty bands.
+> Thesis: natural gas is the dominant feedstock for nitrogen fertilizer, and Henry Hub price movements lead urea by roughly 4–6 months. foreGASt builds a probabilistic forecast on that relationship and tests it against naive baselines. So far the direction forecasts do **not** beat those baselines (see [Results](#results)).
 
 *(Originally prototyped at HooHacks 2026, where it won the Finance track; substantially re-engineered since.)*
 
@@ -45,27 +45,77 @@ Data lineage is validated by a **parity gate** (`scripts/validate_mart_parity.py
 
 📊 **Browse the data lineage:** [foregast dbt docs](https://codingtimeyog.github.io/foregast/) — auto-published on every push to `main` by `.github/workflows/docs.yml`. *(Placeholder: link goes live after the first successful docs workflow run to main and GitHub Pages is enabled in repo Settings — see workflow file for the exact steps.)*
 
-## Methodology notes
-
-- **Validation:** walk-forward cross-validation (`TimeSeriesSplit`, 5 folds, 1-month gap) for residual estimation, with recency-weighted training. Hyperparameters are fixed, not tuned by this CV.
-- **Uncertainty, backtested:** forecasts are distributions, not point estimates. The Monte Carlo P10/P90 band's residual distribution comes from walk-forward CV on the training pool only (never the holdout), then checked against actual chronological-holdout outcomes: empirical coverage was 89% (30-day, n=47), 76% (60-day, n=46), and 80% (90-day, n=45) against a nominal 80%. Mean band width is wide relative to point error ($264–309/mt vs. ~$140 RMSE), so this coverage is achieved with loose intervals — coverage is necessary but not sufficient for calibration quality; sharpness is the open axis. With holdout sizes in the 40s, 95% confidence intervals span roughly ±15 points and all three are statistically consistent with nominal 80% coverage — not proof of correct calibration, but no evidence of miscalibration either. Full per-horizon breakdown (hits, Wilson CIs, mean band width) in `docs/mc_coverage_report.json`, reproducible via `scripts/check_mc_coverage.py`.
-- **Honesty about regime breaks:** in early 2026 a real fertilizer supply shock (Strait of Hormuz disruption) pushed urea to multi-year highs. The model's error widens through that window because it's a genuine out-of-distribution event, not a model defect — the forecast confidence should be discounted during such breaks. This is surfaced rather than hidden.
-
 ## Results
 
-Evaluated on a genuine **chronological holdout** (2022-01 onward, purged per horizon) — not a random split. An earlier version of this evaluation used a shuffled `train_test_split`, which leaked future rows into training and overstated performance by roughly 1.7x on RMSE; that bug was found and fixed, and the numbers below are the corrected, honest results.
+All numbers come from the pinned environment (xgboost 3.2.0, single-threaded training) on the current feature store. A direction forecast counts as correct when the sign of its predicted 1/2/3-month price change matches the actual sign. Months with exactly zero change are not scored. Brackets are 95% moving-block bootstrap CIs (see [Evaluation methodology](#evaluation-methodology)).
 
-> **90-day (t3) horizon — headline metric**, held out on 2022–2025 data (a window that includes the 2022 natural-gas price spike, making it a credible stress test):
-> - Regressor-implied direction accuracy: **~71%** (dedicated direction classifier, same horizon: **~67%**)
-> - Price RMSE: **~$135/mt**
+### Direction: no model beats the naive baselines
 
-The 30- and 60-day horizons are weaker on this corrected split (direction-classifier accuracy near chance on t1/t2), which is itself an honest finding: shorter horizons are noisier and harder to call reliably from monthly commodity data. The 90-day horizon, where the natural-gas lead-lag signal has more time to express itself, is where the model earns its keep.
+**Walk-forward from 2015-01 (headline).** The model is refit every month and forecasts the next 1–3 months, about 130 forecasts per horizon. A paired difference is model accuracy minus baseline accuracy on the same forecasts.
 
-**On the 2026 supply shock:** evaluated separately as its own out-of-distribution window (n=3–5 months, too small to be conclusive on its own) rather than blended into the headline metric — error widens sharply there, as expected for a genuine regime break the model has no training precedent for.
+| horizon | model | persistence | majority | model − persistence | model − majority | n (≈ independent) |
+|---|---|---|---|---|---|---|
+| 30-day | 54.5% [45.5, 63.4] | 53.7% [44.7, 62.6] | 50.4% [41.5, 59.3] | +0.8 [−12.2, +13.8] | +4.1 [−8.1, +16.3] | 123 (123) |
+| 60-day | 52.0% [43.3, 61.4] | 43.3% [34.6, 52.0] | 48.0% [39.4, 58.3] | +8.7 [−4.7, +23.6] | +3.9 [−8.7, +16.5] | 127 (64) |
+| 90-day | 52.3% [43.0, 63.3] | 50.8% [41.4, 60.2] | 47.7% [37.5, 60.2] | +1.6 [−13.3, +17.2] | +4.7 [−10.2, +18.8] | 128 (43) |
 
-**Methodology note:** the reported metrics come from a model evaluated on a held-out window; the deployed model is subsequently refit on the full available history (same features, same recency weighting) so live forecasts use the most current data. This eval/deploy split is standard practice and is documented in code.
+Every paired CI includes zero. A coin flip scores 50%. Full report: `docs/walkforward_report.json`, reproducible with `scripts/evaluate_walkforward.py`.
 
-**Tested for leakage, not just claimed leakage-free:** a pytest suite generically checks every feature column for forward-looking dependence. It caught a second, independent leak (a feature normalized against full-panel statistics rather than only past data) — fixed, with a retrain confirming the correction moved metrics by less than run-to-run seed noise (see the seed-sensitivity check below).
+**Pre-registered model search.** Four direction models were compared on 2015–2021 forecasts under a [protocol](docs/experiment_protocol.md) committed before any of them ran: the production XGBoost regressor and classifier, an L2 logistic regression, and a shallow XGBoost classifier, the last two on a 10-feature subset chosen for economic reasons. The protocol's rule picked persistence at 30 and 90 days and the logistic regression at 60 days. Each pick was then evaluated once on the 2022–2025 final test:
+
+| horizon | selected | accuracy | selected − persistence | selected − majority | n (≈ independent) |
+|---|---|---|---|---|---|
+| 30-day | persistence | 52.2% [37.0, 67.4] | — | +13.0 [−8.7, +34.8] | 46 (46) |
+| 60-day | logistic regression | 56.5% [41.3, 73.9] | +8.7 [−13.0, +32.6] | +10.9 [−6.5, +30.4] | 46 (23) |
+| 90-day | persistence | 62.2% [46.7, 77.8] | — | +15.6 [−11.1, +40.0] | 45 (15) |
+
+- **60-day:** the logistic regression was selected because its 2015–2021 CI against persistence excluded zero. That was 1 of 9 such tests (3 models × 3 horizons). At 95% the expected number of false positives across 9 tests is about 0.45, a roughly 37% chance of at least one if the tests were independent, so a single pass is weak evidence. On the final test its CIs against both baselines include zero. Its Brier score is 0.242; a constant 50% forecast scores 0.250.
+- **30- and 90-day:** these rows re-report persistence on a window where it had already been scored (single-cutoff and walk-forward evaluations), so they are not fresh results. The protocol discloses this.
+
+Dev and final results: `docs/direction_experiment_dev.json`, `docs/direction_experiment_final.json`.
+
+**The earlier single-cutoff figure.** The previously reported ~71% came from one fixed train/test cutoff at 2022-01, and it could not be reproduced: it depended on the XGBoost build and the training thread count. Pinned, it is **68.9% [53.3, 84.4]** at 90 days (n=45, ~15 independent windows), against persistence at 62.2% (+6.7 [−17.8, +28.9]) and majority at 46.7% (+22.2 [+2.2, +42.2]). The 2022–25 window trended down while every training pool leaned "up", which handicaps the majority baseline. The walk-forward result above has about 3× as many independent windows and is the more reliable estimate. The dedicated direction classifier scores 60.0% on the same cutoff.
+
+### Price level
+
+Pre-shock RMSE, in $/mt for the 30 / 60 / 90-day horizons:
+- single 2022-01 cutoff: $77.9 / $112.5 / $138.2
+- walk-forward from 2015: $73.0 / $109.8 / $132.0
+
+### Other notes
+
+**On the 2026 supply shock:** in early 2026 a fertilizer supply shock (Strait of Hormuz disruption) pushed urea to multi-year highs. Forecasts whose target month falls in 2026 are scored separately, as an out-of-distribution window (n=3–5 months, too small to conclude anything), and are excluded from the headline numbers. Error widens sharply there. Forecast confidence should be discounted during such breaks.
+
+**Eval vs deploy:** the metrics above come from models fit only on data before each forecast. The deployed model is then refit on the full history (same features, same recency weighting), so live forecasts use the most recent data.
+
+**Tested for leakage, not just claimed leakage-free:**
+- **Features:** a pytest suite perturbs input data and checks that no feature at an earlier row changes. It caught an independent leak, a feature normalized with full-panel statistics, which has since been fixed.
+- **Baselines and walk-forward folds:** they get the same treatment.
+- **Experiment models:** they get the same treatment, and the logistic regression's scaler is checked to be fit on each fold's training rows only.
+
+A seed-sensitivity sweep is in `scripts/run_experiments.py`.
+
+## Evaluation methodology
+
+- **Chronological splits only, purged by horizon.** A row is used for training only if its target month falls strictly before the forecast origin, so no training label overlaps the period being forecast. There are no shuffled splits. An early version used a shuffled split and overstated performance; that was found and fixed.
+- **Walk-forward.** Expanding window, refit every month from 2015-01; the start date was fixed before any walk-forward result was seen. This is an offline job (`scripts/evaluate_walkforward.py`, ~5 min). The serving refresh runs only the fast single-cutoff evaluation.
+- **Baselines**, scored on the same forecasts with the same tie rule:
+  - **coin flip:** 50%;
+  - **majority:** always predict the direction most common in that fold's training data;
+  - **persistence:** predict that the past h-month change continues; a zero past change counts as a miss.
+- **Block bootstrap.** Monthly forecasts of a 3-month change overlap: consecutive 90-day windows share 2 of their 3 months. Their outcomes are therefore correlated, and the raw count overstates the evidence, roughly n/h independent windows. CIs therefore use a moving-block bootstrap with block length equal to the horizon (2000 resamples, seed 42). Paired differences resample the same blocks for model and baseline.
+- **Pre-registration.** [`docs/experiment_protocol.md`](docs/experiment_protocol.md) was committed on its own, before any experiment ran. It fixes the dev and final-test windows, the candidates and their exact features and hyperparameters, and the selection rule. It also discloses what was already known.
+- **Reproducibility.** `xgboost==3.2.0` is pinned and training is single-threaded. XGBoost's multithreaded float summation makes the fitted trees depend on the thread count, so a fixed seed alone is not enough. A test fails if this regresses.
+
+## Limitations
+
+- **Direction is not reliably predictable from these features.** No model at any horizon beats persistence or majority with a CI that excludes zero. Walk-forward accuracy is 52–55%.
+- **Uncertainty bands: covered at about the nominal rate when checked, but wide, and the checked band is not the one the app serves.**
+  - **Checked band:** a P10–P90 band built from walk-forward CV residuals on the training pool covered the 2022–25 holdout outcomes 85.1% [72.3, 92.6] (30-day, n=47), 78.3% [64.4, 87.7] (60-day, n=46) and 80.0% [66.2, 89.1] (90-day, n=45) of the time, against a nominal 80%. These are Wilson CIs, in `docs/mc_coverage_report.json` (`scripts/check_mc_coverage.py`). The coverage is consistent with nominal, but the bands are wide: $263–309/mt mean width against $78–138 RMSE.
+  - **Served band:** the band in the app uses a residual spread estimated on that same 2022–25 holdout, not the CV residuals checked here. It has not had an out-of-sample coverage check.
+- **The abstention result is exploratory.** It was reported under the protocol but was not eligible for selection. Over 2015–2021, the logistic model acting only when its probability was at least 10 points from 50% scored 57–61% on the forecasts it acted on, while abstaining on 30–49% of them, with CIs of about ±13–18 points. It was not evaluated on the final test.
+- **Small samples.** At 90 days there are about 15 (single cutoff) to 43 (walk-forward) independent windows, so even a real edge of several points would be hard to detect.
+- **The 2026 supply shock is excluded from the headline numbers** (see above).
 
 ## Tech stack
 
@@ -111,9 +161,9 @@ backend/
   src/            ingestion, feature engineering, models, signal logic
   train_models.py, run_pipeline.py
 foregast_dbt/     dbt project (staging views + commodity-panel mart)
-scripts/          mart-parity validation gate
+scripts/          mart-parity gate, walk-forward + coverage evaluation, direction experiment
 pages/, app.py    Streamlit UI
-docs/             architecture
+docs/             architecture, experiment protocol, evaluation reports (JSON)
 ```
 
 ## Roadmap
