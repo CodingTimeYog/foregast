@@ -1,14 +1,15 @@
-"""Regression guard for the chronological-holdout leakage bug fixed this
-session. The split logic inside forecaster.train() is duplicated here so we
-can assert its invariants without needing to run the full XGBoost training."""
+"""Regression guard for the chronological-holdout leakage bug. Tests the
+shared split helpers in src.models.splits — the same functions train(),
+run_experiments.py and check_mc_coverage.py call — so the invariants are
+checked on the real code rather than a replica."""
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from src.models.forecaster import HOLDOUT_START, SHOCK_TARGET_START
+from src.models.splits import holdout_split, recency_weights, shock_mask
 
 
 @pytest.fixture
@@ -19,13 +20,7 @@ def feature_index() -> pd.DatetimeIndex:
 
 
 def _train_test_masks(index: pd.DatetimeIndex, holdout_start: pd.Timestamp, horizon: int):
-    """Byte-for-byte replica of the split in forecaster.train():
-        target_month = X.index + DateOffset(months=horizon)
-        train_mask   = target_month < holdout_start
-        test_mask    = X.index >= holdout_start
-    """
-    target_month = index + pd.DateOffset(months=horizon)
-    return np.asarray(target_month < holdout_start), np.asarray(index >= holdout_start)
+    return holdout_split(index, horizon, holdout_start)
 
 
 @pytest.mark.parametrize("horizon", [1, 2, 3])
@@ -68,3 +63,16 @@ def test_shock_window_lies_within_or_after_holdout():
     regression that reordered these dates would silently misclassify shock
     residuals as pre-shock (or vice versa)."""
     assert pd.Timestamp(HOLDOUT_START) <= pd.Timestamp(SHOCK_TARGET_START)
+
+
+def test_shock_mask_buckets_by_target_month():
+    idx = pd.date_range("2025-08-01", "2026-01-01", freq="MS")
+    got = shock_mask(idx, horizon=3, shock_start=pd.Timestamp(SHOCK_TARGET_START))
+    # origins 2025-10 onward have target months in 2026
+    assert list(got) == [False, False, True, True, True, True]
+
+
+def test_recency_weights_run_linearly_from_1_to_1_5(feature_index):
+    w = recency_weights(feature_index)
+    assert w[0] == 1.0 and w[-1] == pytest.approx(1.5)
+    assert (pd.Series(w).diff().dropna() > 0).all()

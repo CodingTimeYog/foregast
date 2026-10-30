@@ -24,6 +24,7 @@ from src.models.baselines import (
     majority_direction,
     persistence_direction,
 )
+from src.models.splits import holdout_split, recency_weights, shock_mask
 
 _THIS      = os.path.dirname(os.path.abspath(__file__))
 ROOT       = os.path.normpath(os.path.join(_THIS, "..", "..", ".."))
@@ -172,15 +173,12 @@ def train(feature_store: pd.DataFrame) -> dict:
         # Chronological split. Training rows are additionally purged so their
         # forward-looking target (month + horizon) lands strictly before the
         # holdout window — otherwise boundary rows train on test-period prices.
-        target_month = X.index + pd.DateOffset(months=horizon)
-        train_mask   = np.asarray(target_month < holdout_start)
-        test_mask    = np.asarray(X.index >= holdout_start)
+        train_mask, test_mask = holdout_split(X.index, horizon, holdout_start)
 
         X_tv,   y_tv,   y_tv_cl    = X[train_mask], y_reg[train_mask], y_clf[train_mask]
         X_test, y_test, y_test_dir = X[test_mask],  y_reg[test_mask],  y_clf[test_mask]
 
-        t = (X_tv.index - X_tv.index.min()).days.astype(float)
-        weights_tv = np.asarray(1.0 + 0.5 * (t / t.max()))
+        weights_tv = recency_weights(X_tv.index)
 
         tscv = TimeSeriesSplit(n_splits=5, gap=1)
         cv_residuals = []
@@ -209,8 +207,7 @@ def train(feature_store: pd.DataFrame) -> dict:
 
         # Bucket test observations by TARGET month: a late-2025 feature row
         # predicting into 2026 belongs to the shock stretch.
-        test_target_month = X_test.index + pd.DateOffset(months=horizon)
-        shock = np.asarray(test_target_month >= shock_start)
+        shock = shock_mask(X_test.index, horizon, shock_start)
         pre   = ~shock
 
         # Directional baselines — same holdout rows, horizon, and tie rule as
@@ -326,8 +323,7 @@ def train(feature_store: pd.DataFrame) -> dict:
         # the served forecast uses the full history. The metrics stored above
         # were measured on the chronological holdout BEFORE this refit and are
         # the honest estimate of this configuration's out-of-sample error.
-        t_all = (X.index - X.index.min()).days.astype(float)
-        weights_all = np.asarray(1.0 + 0.5 * (t_all / t_all.max()))
+        weights_all = recency_weights(X.index)
 
         model = xgb.XGBRegressor(**XGB_PARAMS)
         model.fit(X, y_reg, sample_weight=weights_all)

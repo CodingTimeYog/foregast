@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.join(ROOT, "backend"))
 
 from src.features.engineer import FEATURE_COLS, TARGET_COLS, load_feature_store  # noqa: E402
 from src.models.forecaster import HOLDOUT_START, SHOCK_TARGET_START, XGB_PARAMS  # noqa: E402
+from src.models.splits import holdout_split, recency_weights, shock_mask  # noqa: E402
 from src.simulation.monte_carlo import run_monte_carlo  # noqa: E402
 
 
@@ -104,15 +105,12 @@ def check_coverage(n_simulations: int = 10_000) -> dict:
         y_reg = df[target_col]
 
         # Same chronological split as forecaster.train() — purged per horizon.
-        target_month = X_all.index + pd.DateOffset(months=horizon)
-        train_mask = np.asarray(target_month < holdout_start)
-        test_mask = np.asarray(X_all.index >= holdout_start)
+        train_mask, test_mask = holdout_split(X_all.index, horizon, holdout_start)
 
         X_tv, y_tv = X_all[train_mask], y_reg[train_mask]
         X_test, y_test = X_all[test_mask], y_reg[test_mask]
 
-        t = (X_tv.index - X_tv.index.min()).days.astype(float)
-        weights_tv = np.asarray(1.0 + 0.5 * (t / t.max()))
+        weights_tv = recency_weights(X_tv.index)
 
         # Residual source for the bands under test: training-pool-only,
         # walk-forward. Never sees the holdout being scored below.
@@ -127,8 +125,7 @@ def check_coverage(n_simulations: int = 10_000) -> dict:
         test_preds = model.predict(X_test)
 
         # Pre-shock bucket only, matching the headline metric's window.
-        test_target_month = X_test.index + pd.DateOffset(months=horizon)
-        pre = np.asarray(test_target_month < shock_start)
+        pre = ~shock_mask(X_test.index, horizon, shock_start)
         actuals = y_test.values[pre]
         preds = test_preds[pre]
 

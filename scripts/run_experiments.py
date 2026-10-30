@@ -36,6 +36,7 @@ from src.models.forecaster import (  # noqa: E402
     _directional_accuracy,
     _rmse,
 )
+from src.models.splits import holdout_split, recency_weights, shock_mask  # noqa: E402
 
 
 def sweep(n_seeds: int) -> None:
@@ -56,16 +57,13 @@ def sweep(n_seeds: int) -> None:
             y_reg = df[target_col]
             y_clf = df[f"dir_t{horizon}"]
 
-            target_month = X_all.index + pd.DateOffset(months=horizon)
-            train_mask   = np.asarray(target_month < holdout_start)
-            test_mask    = np.asarray(X_all.index >= holdout_start)
+            train_mask, test_mask = holdout_split(X_all.index, horizon, holdout_start)
 
             X_tv, y_tv, y_tv_cl = X_all[train_mask], y_reg[train_mask], y_clf[train_mask]
             X_test              = X_all[test_mask]
             y_test, y_test_dir  = y_reg[test_mask], y_clf[test_mask]
 
-            t = (X_tv.index - X_tv.index.min()).days.astype(float)
-            w = np.asarray(1.0 + 0.5 * (t / t.max()))
+            w = recency_weights(X_tv.index)
 
             model = xgb.XGBRegressor(**{**XGB_PARAMS, "random_state": seed})
             model.fit(X_tv, y_tv, sample_weight=w)
@@ -76,7 +74,7 @@ def sweep(n_seeds: int) -> None:
             dir_preds  = clf.predict(X_test)
             y_prev     = df.loc[X_test.index, "urea"].values
 
-            pre = np.asarray(X_test.index + pd.DateOffset(months=horizon) < shock_start)
+            pre = ~shock_mask(X_test.index, horizon, shock_start)
             results[horizon]["rmse"].append(_rmse(y_test.values[pre], test_preds[pre]))
             results[horizon]["dir_acc"].append(
                 _directional_accuracy(y_test.values[pre], test_preds[pre], y_prev[pre])
