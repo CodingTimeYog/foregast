@@ -18,6 +18,14 @@ class _Base(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+_BAND_METHOD_DOC = (
+    "Which band is served. 'naive': current price x empirical quantiles of historical "
+    "h-month changes (chosen because it beat the model band on interval score). "
+    "'model': XGBoost point forecast + Monte Carlo over out-of-sample residuals. "
+    "Caches written before this field existed are 'model'."
+)
+
+
 class LabeledSeries(_Base):
     labels: list[str]
     values: list[float]
@@ -26,9 +34,11 @@ class LabeledSeries(_Base):
 class ForecastBand(_Base):
     labels: list[str] = Field(description="Display labels, e.g. 'Jun 2026'.")
     months: list[str] = Field(description="ISO YYYY-MM strings derived from the anchor (anchor+1..+N).")
-    mean:   list[float]
-    low:    list[float]
-    high:   list[float]
+    mean:   list[float] = Field(description="Served P50 per horizon. With band_method='naive' this is "
+                                            "current price x the median historical h-month change, "
+                                            "not the model's point forecast.")
+    low:    list[float] = Field(description="Served P10 per horizon (see band_method).")
+    high:   list[float] = Field(description="Served P90 per horizon (see band_method).")
 
 
 class SignalPayload(_Base):
@@ -45,18 +55,24 @@ class SignalPayload(_Base):
     current_price:    float = Field(validation_alias="currentPrice")
     best_month:       str   = Field(validation_alias="bestMonth")
     best_price:       float = Field(validation_alias="bestPrice")
-    forecast_t1:      float
-    forecast_t2:      float
-    forecast_t3:      float
+    forecast_t1:      float = Field(description="Served P50, t+1 (see band_method).")
+    forecast_t2:      float = Field(description="Served P50, t+2 (see band_method).")
+    forecast_t3:      float = Field(description="Served P50, t+3 (see band_method).")
     p10_t2:           float
     p90_t2:           float
-    prob_rising:      float
+    prob_rising:      float = Field(
+        description="P(price at t+2 > today). With band_method='naive' this is the share of "
+                    "historical 2-month changes that were rises."
+    )
     ng_current:       float
     ng_change_30d:    float
 
 
 class MonteCarloStats(_Base):
-    n_simulations: int
+    """Served band statistics. Despite the name, with band_method='naive' these
+    come from historical h-month changes, not Monte Carlo draws."""
+    n_simulations: int = Field(description="Monte Carlo draws (model) or number of historical "
+                                            "2-month changes behind the t2 distribution (naive).")
     p10_t1: float
     p25_t1: float
     p50_t1: float
@@ -108,6 +124,7 @@ class ForecastBundle(_Base):
     natgas_history:      LabeledSeries
     forecast:            ForecastBand
     signal:              SignalPayload
+    band_method:         str = Field(default="model", description=_BAND_METHOD_DOC)
     monte_carlo:         MonteCarloStats
     sim_t2_distribution: list[float]
     model_metadata:      ModelMetadata
@@ -119,10 +136,12 @@ class ForecastSummary(_Base):
     as_of_date:     str
     forecast:       ForecastBand
     signal:         SignalPayload
+    band_method:    str = Field(default="model", description=_BAND_METHOD_DOC)
 
 
 class MonteCarloBundle(_Base):
     schema_version:      int = 1
+    band_method:         str = Field(default="model", description=_BAND_METHOD_DOC)
     monte_carlo:         MonteCarloStats
     sim_t2_distribution: list[float]
 

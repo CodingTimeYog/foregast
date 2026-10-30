@@ -19,9 +19,9 @@ _THIS = os.path.dirname(os.path.abspath(__file__))
 ROOT  = os.path.normpath(os.path.join(_THIS, ".."))
 
 from src.ingestion.pipeline import load_full_history
-from src.features.engineer import load_feature_store, FEATURE_COLS
+from src.features.engineer import load_feature_store, FEATURE_COLS, TARGET_COLS
+from src.models.bands import served_band
 from src.models.forecaster import load_models, predict
-from src.simulation.monte_carlo import run_monte_carlo
 from src.signals.engine import generate_signal
 
 print("=== Gas Forecast Pipeline ===\n")
@@ -63,11 +63,20 @@ forecast = {
 print(f"     Current urea: ${current_urea:.0f}/mt")
 print(f"     Forecast t1:  ${point['t1']:.0f}  t2: ${point['t2']:.0f}  t3: ${point['t3']:.0f}")
 
-# ── 4. Monte Carlo
-print("4/5 — Running Monte Carlo (10,000 paths)...")
-mc = run_monte_carlo(forecast, metadata)
+# ── 4. Served band (BAND_METHOD in src/models/bands.py)
+# Training pool = rows with known targets, the rows the deployed model refits on.
+train_pool = fs.dropna(subset=FEATURE_COLS + TARGET_COLS)
+mc = served_band(forecast, metadata, train_pool)
+print(f"4/5 — Served band: {mc['band_method']}")
 print(f"     t2 80% band: ${mc['p10_t2']:.0f} – ${mc['p90_t2']:.0f}/mt")
 print(f"     Prob rising: {mc['prob_rising_t2']*100:.0f}%")
+
+# With the naive band served, the signal's 60-day change is the served median,
+# not the model point forecast, so the BUY/WAIT call matches what is shown.
+# The model point forecast is kept in model_metadata for reference.
+model_point = {"t1": point["t1"], "t2": point["t2"], "t3": point["t3"], "pct_change_t2": pct_change_t2}
+if mc["band_method"] == "naive":
+    forecast["pct_change_t2"] = (mc["p50_t2"] - current_urea) / current_urea
 
 # ── 5. Signal
 print("5/5 — Generating signal...")
@@ -119,18 +128,22 @@ cache = {
     # GET /api/signal/buy-timing
     "signal": signal,
 
-    # Full MC result for /api/monte-carlo if needed later
-    "monte_carlo": {k: v for k, v in mc.items() if k != "sim_t2_distribution"},
+    # Which band is served: "naive" (historical changes) or "model" (Monte Carlo).
+    "band_method": mc["band_method"],
+
+    # Full served-band result for /api/monte-carlo
+    "monte_carlo": {k: v for k, v in mc.items() if k not in ("sim_t2_distribution", "band_method")},
     "sim_t2_distribution": mc["sim_t2_distribution"],
 
-    # Model quality info
+    # Model quality info + the model's own point forecast (reference, not served)
     "model_metadata": {
-        k: v for k, v in metadata.items()
-        if k not in ("feature_cols",)
+        **{k: v for k, v in metadata.items() if k not in ("feature_cols",)},
+        **{f"model_point_{k}": v for k, v in model_point.items()},
     },
 }
 
-out_path = os.path.join(ROOT, "data", "processed", "cache.json")
+# Same CACHE_PATH the API reads (blank -> repo default).
+out_path = os.environ.get("CACHE_PATH", "").strip() or os.path.join(ROOT, "data", "processed", "cache.json")
 os.makedirs(os.path.dirname(out_path), exist_ok=True)
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(cache, f, indent=2, ensure_ascii=False)

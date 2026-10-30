@@ -1313,7 +1313,9 @@ the mathematical optimum — any other split costs you more in expectation.
 
         horizon_key = {1: "t1", 2: "t2", 3: "t3"}[months_to_plant]
         p50_h = mc[f"p50_{horizon_key}"]
-        std_h = meta[f"residual_std_{horizon_key}"]
+        # Spread implied by the SERVED P10-P90 band (normal approx: P90-P10 = 2 x 1.2816 sd),
+        # so this projection matches whichever band_method is served.
+        std_h = (mc[f"p90_{horizon_key}"] - mc[f"p10_{horizon_key}"]) / 2.5631
 
         rng      = np.random.default_rng(seed=42)
         mc_paths = rng.normal(loc=p50_h, scale=std_h, size=10_000).clip(50, 2000)
@@ -1459,7 +1461,10 @@ ended up *below* today's price. Above 50% means waiting is more likely to save m
                 "label":    "Wait 30 Days",
                 "sublabel": fc["labels"][0],
                 "p10": mc["p10_t1"], "p50": mc["p50_t1"], "p90": mc["p90_t1"],
-                "prob_rising": _prob_rising(mc["p50_t1"], meta["residual_std_t1"]),
+                "prob_rising": mc.get(
+                    "prob_rising_t1",
+                    _prob_rising(mc["p50_t1"], (mc["p90_t1"] - mc["p10_t1"]) / 2.5631),
+                ),
             },
             {
                 "label":    "Wait 60 Days",

@@ -15,8 +15,8 @@ Forecasting urea (and DAP) fertilizer prices 1–3 months ahead from natural-gas
 - Pulls natural-gas spot and storage data (EIA API, 1997–present) and monthly fertilizer prices (World Bank Pink Sheet).
 - Models them into a clean monthly commodity panel with **dbt** on **Postgres**.
 - Trains horizon-specific **XGBoost** regressors and direction classifiers (t+1 / t+2 / t+3 months).
-- Runs a **10,000-path Monte Carlo** simulation to produce P10/P50/P90 price bands and a probability of rising.
-- Emits a rule-based **BUY / WAIT** signal with a confidence score.
+- Serves an 80% price band (P10/P50/P90) and a probability of rising from a **naive historical baseline**: today's price × the empirical distribution of past 1/2/3-month changes. A 10,000-path Monte Carlo band around the model forecast is still available (`BAND_METHOD = "model"`), but it scored worse (see [Limitations](#limitations)).
+- Emits a rule-based **BUY / WAIT** signal with a confidence score, computed from the served band.
 - Serves the result through a typed **FastAPI** endpoint and a **Streamlit** dashboard.
 
 ## Architecture
@@ -32,7 +32,7 @@ World Bank ┘                                                                  
                                               XGBoost regressors + classifiers (t1/t2/t3)
                                                                                      │
                                                                                      ▼
-                                           Monte Carlo (P10/P50/P90) + BUY/WAIT signal
+                              served band (naive historical; Monte Carlo optional) + BUY/WAIT signal
                                                                                      │
                                                           run_pipeline.py writes cache.json
                                                                                      │
@@ -110,10 +110,11 @@ A seed-sensitivity sweep is in `scripts/run_experiments.py`.
 ## Limitations
 
 - **Direction is not reliably predictable from these features.** No model at any horizon beats persistence or majority with a CI that excludes zero. Walk-forward accuracy is 52–55%.
-- **Uncertainty bands: covered at about the nominal rate, but wide and biased upward.**
-  - **Coverage:** a P10–P90 band built from walk-forward CV residuals on the training pool covered the 2022–25 holdout outcomes 85.1% [72.3, 92.6] (30-day, n=47), 78.3% [64.4, 87.7] (60-day, n=46) and 80.0% [66.2, 89.1] (90-day, n=45) of the time, against a nominal 80%. These are Wilson CIs, in `docs/mc_coverage_report.json` (`scripts/check_mc_coverage.py`). The coverage is consistent with nominal, but the bands are wide: $263–309/mt mean width against $78–138 RMSE.
-  - **Served band:** the app now serves this same CV-residual band. An earlier version served a band whose spread was estimated on the 2022–25 holdout itself, the window it would have been checked on.
-  - **Upward bias:** the CV residuals average +$46–58/mt, most likely because early folds trained on lower-price eras under-predict later prices, and the band adds that mean to the point forecast. This shifts the served median up by about that amount.
+- **Uncertainty bands: the model's band loses to a no-model band, so the app serves the no-model band.**
+  - **Dev-window comparison:** on 2015–2021 walk-forward forecasts (`docs/walkforward_bands_dev.json`), the band built around the model forecast covered 87–95% of outcomes against a nominal 80%, at 2–4× the width of the naive band. The naive band (today's price × historical P10/P90 of h-month changes) covered 80–85%. On interval score (α = 0.2, lower is better) the model band was worse at every horizon: model − naive +177 / +190 / +157 $/mt at 30 / 60 / 90 days, with every paired CI excluding zero.
+  - **What is served:** the app therefore serves the naive band (`BAND_METHOD = "naive"` in `backend/src/models/bands.py`). The served P50, P10/P90 and probability of rising describe historical price behaviour, not the model's view. The model's point forecast is kept in `model_metadata` as `model_point_t1..t3`, for reference.
+  - **The BUY/WAIT signal:** it uses the served median, so it now mostly reflects the historical base rate of rises (about 52–54%).
+  - **Model band, if re-enabled:** its residuals come from walk-forward CV on the training pool. They average +$46–58/mt, and that mean is added to the point forecast, shifting the band upward. Over the 2022–25 holdout it covered 85.1% [72.3, 92.6] (30-day, n=47), 78.3% [64.4, 87.7] (60-day, n=46) and 80.0% [66.2, 89.1] (90-day, n=45) of outcomes. These are Wilson CIs, in `docs/mc_coverage_report.json`; good coverage alone doesn't make it the better band.
 - **The abstention result is exploratory.** It was reported under the protocol but was not eligible for selection. Over 2015–2021, the logistic model acting only when its probability was at least 10 points from 50% scored 57–61% on the forecasts it acted on, while abstaining on 30–49% of them, with CIs of about ±13–18 points. It was not evaluated on the final test.
 - **Small samples.** At 90 days there are about 15 (single cutoff) to 43 (walk-forward) independent windows, so even a real edge of several points would be hard to detect.
 - **The 2026 supply shock is excluded from the headline numbers** (see above).
