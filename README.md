@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/CodingTimeYog/foregast/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CodingTimeYog/foregast/actions/workflows/ci.yml)
 
-Forecasting urea (and DAP) fertilizer prices 1–3 months ahead from natural-gas market signals, served as a probabilistic buy/wait recommendation for farmers. Built end-to-end: a data pipeline landing in Postgres, a dbt-modeled analytics mart, an XGBoost + Monte Carlo forecasting layer, and a FastAPI inference service behind a Streamlit app.
+Forecasting urea (and DAP) fertilizer prices 1–3 months ahead from natural-gas market signals, served to farmers as a 3-month price range. Built end-to-end: a data pipeline landing in Postgres, a dbt-modeled analytics mart, an XGBoost + Monte Carlo forecasting layer, and a FastAPI inference service behind a Streamlit app.
 
 > Thesis: natural gas is the dominant feedstock for nitrogen fertilizer, and Henry Hub price movements lead urea by roughly 4–6 months. foreGASt builds a probabilistic forecast on that relationship and tests it against naive baselines. So far the direction forecasts do **not** beat those baselines (see [Results](#results)).
 
@@ -16,7 +16,7 @@ Forecasting urea (and DAP) fertilizer prices 1–3 months ahead from natural-gas
 - Models them into a clean monthly commodity panel with **dbt** on **Postgres**.
 - Trains horizon-specific **XGBoost** regressors and direction classifiers (t+1 / t+2 / t+3 months).
 - Serves an 80% price band (P10/P50/P90) and a probability of rising from a **naive historical baseline**: today's price × the empirical distribution of past 1/2/3-month changes. A 10,000-path Monte Carlo band around the model forecast is still available (`BAND_METHOD = "model"`), but it scored worse (see [Limitations](#limitations)).
-- Emits a rule-based **BUY / WAIT** signal with a confidence score, computed from the served band.
+- Shows a **range view** instead of a buy/wait call: the served P10–P90 range for each of the next 3 months, plus how often urea rose over that many months historically. That rise rate is labeled as a **historical base rate, not a prediction**. The old BUY / WAIT / NEUTRAL signal was removed from the app because no evaluated model beat naive baselines on direction.
 - Serves the result through a typed **FastAPI** endpoint and a **Streamlit** dashboard.
 
 ## Architecture
@@ -32,7 +32,7 @@ World Bank ┘                                                                  
                                               XGBoost regressors + classifiers (t1/t2/t3)
                                                                                      │
                                                                                      ▼
-                              served band (naive historical; Monte Carlo optional) + BUY/WAIT signal
+                              served band (naive historical; Monte Carlo optional) → range view
                                                                                      │
                                                           run_pipeline.py writes cache.json
                                                                                      │
@@ -113,7 +113,7 @@ A seed-sensitivity sweep is in `scripts/run_experiments.py`.
 - **Uncertainty bands: the model's band loses to a no-model band, so the app serves the no-model band.**
   - **Dev-window comparison:** on 2015–2021 walk-forward forecasts (`docs/walkforward_bands_dev.json`), the band built around the model forecast covered 87–95% of outcomes against a nominal 80%, at 2–4× the width of the naive band. The naive band (today's price × historical P10/P90 of h-month changes) covered 80–85%. On interval score (α = 0.2, lower is better) the model band was worse at every horizon: model − naive +177 / +190 / +157 $/mt at 30 / 60 / 90 days, with every paired CI excluding zero.
   - **What is served:** the app therefore serves the naive band (`BAND_METHOD = "naive"` in `backend/src/models/bands.py`). The served P50, P10/P90 and probability of rising describe historical price behaviour, not the model's view. The model's point forecast is kept in `model_metadata` as `model_point_t1..t3`, for reference.
-  - **The BUY/WAIT signal:** it uses the served median, so it now mostly reflects the historical base rate of rises (about 52–54%).
+  - **No buy/wait call:** the app shows the range and the historical rise rate (about 52–54%) instead. With no direction skill, a BUY / WAIT call built on either the naive or the model band would have presented a base rate, or noise, as advice.
   - **Model band, if re-enabled:** its residuals come from walk-forward CV on the training pool. They average +$46–58/mt, and that mean is added to the point forecast, shifting the band upward. Over the 2022–25 holdout it covered 85.1% [72.3, 92.6] (30-day, n=47), 78.3% [64.4, 87.7] (60-day, n=46) and 80.0% [66.2, 89.1] (90-day, n=45) of outcomes. These are Wilson CIs, in `docs/mc_coverage_report.json`; good coverage alone doesn't make it the better band.
 - **The abstention result is exploratory.** It was reported under the protocol but was not eligible for selection. Over 2015–2021, the logistic model acting only when its probability was at least 10 points from 50% scored 57–61% on the forecasts it acted on, while abstaining on 30–49% of them, with CIs of about ±13–18 points. It was not evaluated on the final test.
 - **Small samples.** At 90 days there are about 15 (single cutoff) to 43 (walk-forward) independent windows, so even a real edge of several points would be hard to detect.
@@ -154,6 +154,8 @@ curl http://localhost:8000/forecast/urea
 curl http://localhost:8000/health
 ```
 The API is a read-only consumer of the forecast cache, designed for a serverless swap (local file → S3) behind API Gateway + Lambda.
+
+**API change — `signal` is deprecated.** `/forecast/urea` and `/forecast/urea/summary` now return `range_view`: the served P10/P50/P90 per horizon plus `historical_rise_rate`, with `rise_rate_label` = "historical base rate, not a prediction". The old `signal` object (BUY_NOW / CONSIDER_BUYING / WAIT / NEUTRAL) is still returned for **one more release**, marked `deprecated` in the OpenAPI schema, so existing consumers don't break. It will then be removed; switch to `range_view`.
 
 ## Repository layout
 

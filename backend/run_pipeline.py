@@ -24,6 +24,7 @@ from src.models.bands import served_band
 from src.models.forecaster import load_models, predict
 from src.simulation.monte_carlo import run_monte_carlo
 from src.signals.engine import generate_signal
+from src.signals.range_view import build_range_view
 
 print("=== Gas Forecast Pipeline ===\n")
 
@@ -134,7 +135,13 @@ cache = {
         "high":   [round(mc["p90_t1"], 1), round(mc["p90_t2"], 1), round(mc["p90_t3"], 1)],
     },
 
-    # GET /api/signal/buy-timing
+    # What the app shows: served P10-P90 per horizon + historical rise rate.
+    "range_view": build_range_view(
+        mc, current_urea, [t1_date.strftime(fmt), t2_date.strftime(fmt), t3_date.strftime(fmt)]
+    ),
+
+    # DEPRECATED: the old BUY/WAIT/NEUTRAL call. Still written for one release
+    # so existing API consumers don't break; the app no longer displays it.
     "signal": signal,
 
     # Which band is served: "naive" (historical changes) or "model" (Monte Carlo).

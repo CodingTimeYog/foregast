@@ -77,3 +77,43 @@ def test_cache_unavailable_returns_503_with_retry_after():
         assert r.json()["code"] == "cache_unavailable"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_range_view_is_served_with_base_rate_label(client):
+    for path in ("/forecast/urea", "/forecast/urea/summary"):
+        body = client.get(path).json()
+        rv = body["range_view"]
+        assert rv["rise_rate_label"] == "historical base rate, not a prediction"
+        assert [h["horizon"] for h in rv["horizons"]] == [1, 2, 3]
+        assert rv["horizons"][1]["p10"] == 615.0 and rv["horizons"][1]["historical_rise_rate"] == 0.52
+        assert body["band_method"] == "naive"
+
+
+def test_signal_is_still_served_but_marked_deprecated(client):
+    """Kept for one release so existing consumers don't break; flagged in OpenAPI."""
+    assert client.get("/forecast/urea").json()["signal"]["signal"] == "NEUTRAL"
+    spec = client.get("/openapi.json").json()["components"]["schemas"]
+    for model in ("ForecastBundle", "ForecastSummary"):
+        assert spec[model]["properties"]["signal"].get("deprecated") is True, model
+
+
+def test_cache_without_range_view_still_serves(fake_cache_store, cache_fixture):
+    """Caches written before range_view existed return range_view = null, not a 500."""
+    from fastapi.testclient import TestClient
+    from api.cache_store import get_cache_store
+    from api.main import app
+    old = {k: v for k, v in cache_fixture.items() if k not in ("range_view", "band_method")}
+
+    class _Old:
+        def read(self):
+            return old
+
+        def mtime(self):
+            return fake_cache_store.mtime()
+
+    app.dependency_overrides[get_cache_store] = lambda: _Old()
+    try:
+        body = TestClient(app).get("/forecast/urea").json()
+        assert body["range_view"] is None and body["band_method"] == "model"
+    finally:
+        app.dependency_overrides.clear()

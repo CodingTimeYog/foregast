@@ -25,6 +25,16 @@ _BAND_METHOD_DOC = (
     "Caches written before this field existed are 'model'."
 )
 
+_RANGE_VIEW_DOC = (
+    "What the app shows: served P10-P90 per horizon and the historical rise rate (a base "
+    "rate, not a prediction). Null for caches written before it existed."
+)
+
+_SIGNAL_DEPRECATION = (
+    "Deprecated: the BUY/WAIT/NEUTRAL call is kept for one release for existing consumers "
+    "and will be removed. No evaluated model beat naive baselines on direction; use range_view."
+)
+
 
 class LabeledSeries(_Base):
     labels: list[str]
@@ -39,6 +49,29 @@ class ForecastBand(_Base):
                                             "not the model's point forecast.")
     low:    list[float] = Field(description="Served P10 per horizon (see band_method).")
     high:   list[float] = Field(description="Served P90 per horizon (see band_method).")
+
+
+class RangeHorizon(_Base):
+    horizon: int   = Field(description="Months ahead (1-3).")
+    label:   str   = Field(description="Target month label, e.g. 'Jul 2026'.")
+    p10:     float = Field(description="Served P10 ($/mt).")
+    p50:     float = Field(description="Served P50 ($/mt).")
+    p90:     float = Field(description="Served P90 ($/mt).")
+    historical_rise_rate: Optional[float] = Field(
+        default=None,
+        description="Share of past h-month periods in which urea rose. A historical base rate, "
+                    "not a prediction. Null when band_method is 'model'.",
+    )
+
+
+class RangeView(_Base):
+    """Replaces the BUY/WAIT/NEUTRAL signal: the served range per horizon plus
+    the historical rise rate, labeled as a base rate rather than a prediction."""
+    band_method:     str
+    current_price:   float
+    rise_rate_label: str = Field(description="Always 'historical base rate, not a prediction'.")
+    basis:           str = Field(description="Plain-English description of how the range is built.")
+    horizons:        list[RangeHorizon]
 
 
 class SignalPayload(_Base):
@@ -123,7 +156,8 @@ class ForecastBundle(_Base):
     urea_history:        LabeledSeries
     natgas_history:      LabeledSeries
     forecast:            ForecastBand
-    signal:              SignalPayload
+    range_view:          Optional[RangeView] = Field(default=None, description=_RANGE_VIEW_DOC)
+    signal:              SignalPayload = Field(deprecated=_SIGNAL_DEPRECATION)
     band_method:         str = Field(default="model", description=_BAND_METHOD_DOC)
     monte_carlo:         MonteCarloStats
     sim_t2_distribution: list[float]
@@ -135,7 +169,8 @@ class ForecastSummary(_Base):
     generated_at:   AwareDatetime
     as_of_date:     str
     forecast:       ForecastBand
-    signal:         SignalPayload
+    range_view:     Optional[RangeView] = Field(default=None, description=_RANGE_VIEW_DOC)
+    signal:         SignalPayload = Field(deprecated=_SIGNAL_DEPRECATION)
     band_method:    str = Field(default="model", description=_BAND_METHOD_DOC)
 
 
