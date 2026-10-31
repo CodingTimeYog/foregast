@@ -33,3 +33,5 @@ foregast_dbt/.user.yml
 .DS_Store
 Thumbs.db
 CLAUDE.md
+# Subscriber list: real contact data stays local. See data/subscribers.example.csv for the format.
+data/subscribers.csv
