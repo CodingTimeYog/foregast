@@ -47,7 +47,7 @@ Data lineage is validated by a **parity gate** (`scripts/validate_mart_parity.py
 
 ## Results
 
-All numbers come from the pinned environment (xgboost 3.2.0, single-threaded training) on the current feature store. A direction forecast counts as correct when the sign of its predicted 1/2/3-month price change matches the actual sign. Months with exactly zero change are not scored. Brackets are 95% moving-block bootstrap CIs (see [Evaluation methodology](#evaluation-methodology)).
+**Data snapshot:** every number in Results and Limitations was computed on the snapshot with **urea through 2026-05**: the World Bank Pink Sheet file committed before the 2026-10-30 data refresh, with EIA gas data as of 2026-09-22. They use the pinned environment (xgboost 3.2.0, single-threaded training). The 2026-10-30 refresh adds urea through 2026-09 and rounds historical Pink Sheet values to one decimal. These evaluations have not been re-run on it, so treat the figures below as of that earlier snapshot. A direction forecast counts as correct when the sign of its predicted 1/2/3-month price change matches the actual sign. Months with exactly zero change are not scored. Brackets are 95% moving-block bootstrap CIs (see [Evaluation methodology](#evaluation-methodology)).
 
 ### Direction: no model beats the naive baselines
 
@@ -94,6 +94,23 @@ Pre-shock RMSE, in $/mt for the 30 / 60 / 90-day horizons:
 - **Experiment models:** they get the same treatment, and the logistic regression's scaler is checked to be fit on each fold's training rows only.
 
 A seed-sensitivity sweep is in `scripts/run_experiments.py`.
+
+## Live forecast log
+
+The backtests above can be argued with; a forecast written down before the outcome is known can't. Each month, `scripts/log_forecast.py` appends that month's forecasts to [`data/forecast_log.csv`](data/forecast_log.csv), one row per horizon. Each row holds:
+- the **served** range (P10/P50/P90) and historical rise rate;
+- the **model's** point forecast, Monte Carlo band and classifier P(up);
+- the UTC time it was logged;
+- `data_snapshot`: the latest month with an observed urea price.
+
+A month can be logged only once.
+
+Every row is also tagged with `target_month_status`:
+
+- **`future`:** the target month hadn't started when the row was logged. Only these rows count as the prospective record.
+- **`in_progress`:** the target month had already started at logging time (the Pink Sheet publishes a month's average after it ends, so the 1-month forecast is usually logged partway through its target month). These rows are scored and reported **separately**, never mixed into the prospective numbers.
+
+The logger refuses to write a row whose target month has already ended. `python scripts/log_forecast.py --score` fills in outcomes as prices arrive and reports the two groups separately.
 
 ## Evaluation methodology
 

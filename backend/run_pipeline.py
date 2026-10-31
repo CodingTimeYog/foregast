@@ -114,6 +114,8 @@ common_idx = common_idx[common_idx >= "2018-01-01"]
 cache = {
     "generated_at": datetime.now(timezone.utc).isoformat(),
     "as_of_date":   as_of_date.strftime("%Y-%m"),
+    # Latest month with an observed urea price in the data behind this cache.
+    "data_snapshot": fs["urea"].dropna().index.max().strftime("%Y-%m"),
 
     # GET /api/prices/history?commodity=urea
     "urea_history": {

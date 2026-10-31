@@ -19,7 +19,7 @@ import log_forecast as lf  # noqa: E402
 NOW = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
 
 
-def _cache(as_of: str = "2026-05", shift: float = 0.0) -> dict:
+def _cache(as_of: str = "2026-09", shift: float = 0.0) -> dict:
     mc = {}
     for h in (1, 2, 3):
         mc.update({f"p10_t{h}": 700.0 + shift, f"p50_t{h}": 780.0 + shift,
@@ -28,7 +28,7 @@ def _cache(as_of: str = "2026-05", shift: float = 0.0) -> dict:
     for h in (1, 2, 3):
         ref.update({f"point_t{h}": 600.0, f"p10_t{h}": 500.0, f"p50_t{h}": 650.0,
                     f"p90_t{h}": 800.0, f"prob_up_t{h}": 0.30})
-    return {"as_of_date": as_of, "generated_at": "2026-10-30T00:00:00+00:00",
+    return {"as_of_date": as_of, "data_snapshot": as_of, "generated_at": "2026-10-30T00:00:00+00:00",
             "band_method": "naive", "monte_carlo": mc, "model_reference": ref}
 
 
@@ -36,7 +36,10 @@ def test_append_writes_one_row_per_horizon_with_served_and_model_values(tmp_path
     path = str(tmp_path / "log.csv")
     log = lf.append_month(_cache(), path=path, now=NOW)
     assert list(log["horizon"]) == [1, 2, 3]
-    assert list(log["target_month"]) == ["2026-06", "2026-07", "2026-08"]
+    assert list(log["target_month"]) == ["2026-10", "2026-11", "2026-12"]
+    # Logged 2026-10-30: October has started (in_progress); Nov and Dec haven't.
+    assert list(log["target_month_status"]) == ["in_progress", "future", "future"]
+    assert set(log["data_snapshot"]) == {"2026-09"}
     assert set(log["served_band_method"]) == {"naive"}
     assert log["served_p50"].tolist() == [780.0] * 3 and log["model_point"].tolist() == [600.0] * 3
     assert log["served_prob_up"].tolist() == [0.52] * 3 and log["model_prob_up"].tolist() == [0.30] * 3
@@ -55,8 +58,8 @@ def test_same_month_is_refused_and_the_file_is_untouched(tmp_path):
 
 def test_new_month_appends_without_touching_earlier_rows(tmp_path):
     path = str(tmp_path / "log.csv")
-    first = lf.append_month(_cache("2026-05"), path=path, now=NOW).copy()
-    both = lf.append_month(_cache("2026-06", shift=10.0), path=path, now=NOW)
+    first = lf.append_month(_cache("2026-09"), path=path, now=NOW).copy()
+    both = lf.append_month(_cache("2026-10", shift=10.0), path=path, now=NOW)
     assert len(both) == 6
     pd.testing.assert_frame_equal(both.iloc[:3].reset_index(drop=True), lf._read(path).iloc[:3].reset_index(drop=True))
     assert both["served_p50"].iloc[:3].tolist() == first["served_p50"].tolist()
@@ -75,11 +78,11 @@ def test_cli_returns_error_on_duplicate_month(tmp_path, monkeypatch, capsys):
 
 def test_score_fills_outcomes_only_and_never_rescores(tmp_path):
     path = str(tmp_path / "log.csv")
-    lf.append_month(_cache("2026-05"), path=path, now=NOW)
+    lf.append_month(_cache("2026-09"), path=path, now=NOW)
     logged = lf._read(path)[lf.FORECAST_COLS].copy()
 
-    idx = pd.date_range("2026-05-01", "2026-07-01", freq="MS")
-    observed = pd.Series([770.0, 820.0, 650.0], index=idx)          # 2026-08 not observed yet
+    idx = pd.date_range("2026-09-01", "2026-11-01", freq="MS")
+    observed = pd.Series([770.0, 820.0, 650.0], index=idx)          # 2026-12 not observed yet
     scored = lf.score(observed, path=path, now=NOW)
 
     pd.testing.assert_frame_equal(scored[lf.FORECAST_COLS], logged)  # forecasts untouched
@@ -92,3 +95,35 @@ def test_score_fills_outcomes_only_and_never_rescores(tmp_path):
     # A later observation revision must not rewrite an already-scored row.
     again = lf.score(pd.Series([770.0, 999.0, 650.0], index=idx), path=path, now=NOW)
     assert again["actual"].iloc[0] == 820.0
+
+
+
+def test_status_boundaries_and_ended_target_is_refused():
+    t = pd.Timestamp("2026-11-01")
+    assert lf.target_month_status(t, datetime(2026, 10, 31, 23, 59, tzinfo=timezone.utc)) == "future"
+    assert lf.target_month_status(t, datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)) == "in_progress"
+    assert lf.target_month_status(t, datetime(2026, 11, 30, 23, 59, tzinfo=timezone.utc)) == "in_progress"
+    with pytest.raises(lf.NotProspective):
+        lf.target_month_status(t, datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc))
+
+
+def test_stale_cache_whose_targets_have_ended_is_not_logged(tmp_path):
+    path = str(tmp_path / "log.csv")
+    with pytest.raises(lf.NotProspective):
+        lf.append_month(_cache("2026-05"), path=path, now=NOW)      # Jun-Aug 2026 already over
+    assert not os.path.exists(path)
+
+
+def test_summary_reports_future_rows_separately_from_in_progress(tmp_path):
+    path = str(tmp_path / "log.csv")
+    lf.append_month(_cache("2026-09"), path=path, now=NOW)
+    idx = pd.date_range("2026-09-01", "2026-12-01", freq="MS")
+    log = lf.score(pd.Series([770.0, 820.0, 650.0, 760.0], index=idx), path=path, now=NOW)
+    summary = lf.summarize(log)
+    assert summary["in_progress"]["n_scored"] == 1 and summary["future"]["n_scored"] == 2
+    # future rows: Nov 650 (served band 700-900 misses), Dec 760 (inside)
+    assert summary["future"]["served_coverage"] == pytest.approx(0.5)
+    # direction: served P(up)=0.52 -> "up"; Nov down (650<770) wrong, Dec down (760<770) wrong
+    assert summary["future"]["served_direction_accuracy"] == pytest.approx(0.0)
+    # model P(up)=0.30 -> "down": both right
+    assert summary["future"]["model_direction_accuracy"] == pytest.approx(1.0)

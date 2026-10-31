@@ -13,9 +13,19 @@ It refuses to write if any row for the same as-of month already exists, so a
 forecast can never be revised after the fact. The file is rewritten
 atomically (temp file + os.replace), so a crash can't leave half a month.
 
+Each row records:
+  data_snapshot       the latest month with an observed urea price in the data
+                      behind the forecast;
+  target_month_status "future" if the target month had not started at the
+                      UTC logged_at time, "in_progress" if it had (part of that
+                      month's prices may already be known).
+It refuses to log if any target month has already ENDED: that would be a
+backfill, not a forecast. Refresh the data first.
+
 Scoring fills only the outcome columns, for rows whose target month now has
 an observed urea price in the feature store. Forecast columns are never
-touched.
+touched. The summary reports "future" rows (the prospective record)
+separately from "in_progress" rows.
 """
 
 import argparse
@@ -35,7 +45,8 @@ from src.models.bands import BAND_ALPHA, interval_score  # noqa: E402
 LOG_PATH = os.path.join(ROOT, "data", "forecast_log.csv")
 
 FORECAST_COLS = [
-    "logged_at_utc", "as_of", "horizon", "target_month", "cache_generated_at",
+    "logged_at_utc", "as_of", "data_snapshot", "horizon", "target_month", "target_month_status",
+    "cache_generated_at",
     "served_band_method", "served_p10", "served_p50", "served_p90", "served_prob_up",
     "model_point", "model_p10", "model_p50", "model_p90", "model_prob_up",
 ]
@@ -50,16 +61,36 @@ class AlreadyLogged(Exception):
     pass
 
 
+class NotProspective(Exception):
+    pass
+
+
+def target_month_status(target_month: pd.Timestamp, logged_at: datetime) -> str:
+    """'future' if the target month starts after logged_at (UTC), 'in_progress'
+    if it has started but not ended. Raises NotProspective if it has ended."""
+    now = pd.Timestamp(logged_at.astimezone(timezone.utc)).tz_localize(None)
+    start = pd.Timestamp(target_month)
+    if now >= start + pd.DateOffset(months=1):
+        raise NotProspective(
+            f"target month {start.strftime('%Y-%m')} has already ended at {now.isoformat()}; "
+            "refresh the data before logging"
+        )
+    return "in_progress" if now >= start else "future"
+
+
 def rows_from_cache(cache: dict, now: datetime) -> pd.DataFrame:
     as_of = pd.Timestamp(cache["as_of_date"] + "-01")
     mc, ref = cache["monte_carlo"], cache.get("model_reference", {})
     rows = []
     for h in (1, 2, 3):
+        target = as_of + pd.DateOffset(months=h)
         rows.append({
             "logged_at_utc": now.astimezone(timezone.utc).isoformat(),
             "as_of": as_of.strftime("%Y-%m"),
+            "data_snapshot": cache.get("data_snapshot", as_of.strftime("%Y-%m")),
             "horizon": h,
-            "target_month": (as_of + pd.DateOffset(months=h)).strftime("%Y-%m"),
+            "target_month": target.strftime("%Y-%m"),
+            "target_month_status": target_month_status(target, now),
             "cache_generated_at": cache.get("generated_at"),
             "served_band_method": cache.get("band_method", "model"),
             "served_p10": mc[f"p10_t{h}"], "served_p50": mc[f"p50_t{h}"], "served_p90": mc[f"p90_t{h}"],
@@ -74,7 +105,8 @@ def rows_from_cache(cache: dict, now: datetime) -> pd.DataFrame:
 def _read(path: str) -> pd.DataFrame:
     if not os.path.exists(path):
         return pd.DataFrame(columns=COLUMNS)
-    text = ("logged_at_utc", "as_of", "target_month", "cache_generated_at", "served_band_method", "scored_at_utc")
+    text = ("logged_at_utc", "as_of", "data_snapshot", "target_month", "target_month_status",
+            "cache_generated_at", "served_band_method", "scored_at_utc")
     return pd.read_csv(path, dtype={c: "object" for c in text})
 
 
@@ -125,6 +157,27 @@ def score(observed_urea: pd.Series, path: str = LOG_PATH, now: datetime | None =
     return log
 
 
+def summarize(log: pd.DataFrame) -> dict:
+    """Scored-row summary per target_month_status. 'future' rows are the
+    prospective record; 'in_progress' rows are reported separately."""
+    out = {}
+    scored = log[log["actual"].notna()]
+    for status in ("future", "in_progress"):
+        s = scored[scored["target_month_status"] == status]
+        row = {"n_scored": int(len(s))}
+        if len(s):
+            for who in ("served", "model"):
+                row[f"{who}_coverage"] = float(s[f"{who}_covered"].mean())
+                row[f"{who}_mean_interval_score"] = float(s[f"{who}_interval_score"].mean())
+                has_dir = s["actual_up"].notna() & s[f"{who}_prob_up"].notna()
+                row[f"{who}_direction_accuracy"] = (
+                    float(((s.loc[has_dir, f"{who}_prob_up"] > 0.5) == (s.loc[has_dir, "actual_up"] == 1)).mean())
+                    if has_dir.any() else None
+                )
+        out[status] = row
+    return out
+
+
 def _cache_path() -> str:
     return os.environ.get("CACHE_PATH", "").strip() or os.path.join(ROOT, "data", "processed", "cache.json")
 
@@ -139,13 +192,16 @@ def main() -> int:
         from src.features.engineer import load_feature_store
         log = score(load_feature_store()["urea"], path=args.log)
         print(f"scored rows: {int(log['actual'].notna().sum())} / {len(log)}")
+        for status, row in summarize(log).items():
+            label = "prospective (future)" if status == "future" else "in_progress (reported separately)"
+            print(f"  {label}: {row}")
         return 0
 
     with open(_cache_path(), encoding="utf-8") as f:
         cache = json.load(f)
     try:
         log = append_month(cache, path=args.log)
-    except AlreadyLogged as exc:
+    except (AlreadyLogged, NotProspective) as exc:
         print(f"ERROR: {exc}")
         return 1
     print(f"logged as-of {cache['as_of_date']} (3 horizons) -> {args.log}; {len(log)} rows total")
