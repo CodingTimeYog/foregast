@@ -8,3 +8,9 @@ extend-exclude = ["foregast_dbt"]
 select = ["E4", "E7", "E9", "F"]
 # E402: the repo's entry-point scripts deliberately sys.path.insert() before imports.
 ignore = ["E402"]
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: every-row leakage sweeps over fitted models and full-train() tests (minutes). Excluded by default; run with `pytest -m slow`. CI runs them on PRs to main.",
+]
+addopts = "-m 'not slow'"

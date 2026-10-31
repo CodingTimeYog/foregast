@@ -96,6 +96,7 @@ def _bands(urea: pd.Series, horizon: int, origins: pd.DatetimeIndex) -> np.ndarr
     return np.asarray([[o["model_lo"], o["model_hi"], o["naive_lo"], o["naive_hi"]] for o in outs])
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("horizon", [1, 3])
 def test_bands_never_use_future_rows(fake_regressor, horizon):
     idx = pd.date_range("2010-01-01", periods=48, freq="MS")

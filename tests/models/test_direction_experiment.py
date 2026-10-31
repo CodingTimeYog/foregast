@@ -82,6 +82,7 @@ def test_e2_scaler_statistics_come_from_training_rows_only(no_daily):
 # check_sensitivity: E2 is linear, so any input change must move SOME
 # prediction; E3's depth-2 trees on ~40 synthetic rows can legitimately be
 # flat in a feature, so the sanity check is skipped there.
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "name,horizon,series,check_sensitivity",
     [

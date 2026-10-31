@@ -17,6 +17,8 @@ import pytest
 import src.models.forecaster as forecaster
 from src.features.engineer import build_features
 
+pytestmark = pytest.mark.slow          # two full train() runs (~20s)
+
 
 class _NoWandb:
     def init(self, *a, **k):

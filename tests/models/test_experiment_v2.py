@@ -81,6 +81,7 @@ def _all_bands(urea: pd.Series, horizon: int, origins) -> np.ndarray:
     return np.asarray([[o[b][i] for b in v2.BAND_IDS for i in (0, 1)] for o in outs])
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("horizon", [1, 3])
 def test_all_bands_never_use_future_rows(monkeypatch, horizon):
     monkeypatch.setattr(xgboost, "XGBRegressor", _MeanRegressor)
@@ -128,6 +129,7 @@ def _probs(df: pd.DataFrame, name: str, horizon: int, origins) -> np.ndarray:
     return np.asarray([o["prob_up"] for o in outs])
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "name,series",
     [("E2N", s) for s in PINKSHEET_EXTRA.values()] + [("E1N", "eu_ng")],

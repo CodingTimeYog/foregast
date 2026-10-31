@@ -64,4 +64,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: python -m pytest
+      - run: python -m pytest              # pyproject addopts excludes -m slow
+
+  slow-tests:
+    # Every-row leakage sweeps over fitted models + full-train() tests (minutes).
+    # Excluded from the default run; required on PRs into main.
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -m slow
