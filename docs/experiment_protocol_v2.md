@@ -152,3 +152,24 @@ CV residuals.
 - **The urea series changes definition inside the 2022+ window**: f.o.b.
   Middle East from 2022-03, previously f.o.b. Black Sea (Pink Sheet notes).
   This affects every 2022+ number, v1 and v2.
+
+## Addendum, 2026-10-30 (written after the dev results): 2022+ second look not run
+
+This section reports a deviation. Nothing above it was edited.
+
+The protocol allowed a labeled second look at 2022+ after the dev review.
+**It was not run**, for two reasons:
+
+1. **It would add nothing new.** The dev stage selected B0 for the bands and
+   persistence / E2 / persistence for direction at t1 / t2 / t3
+   (`docs/experiment_v2_dev.json`). Those are exactly the models v1 selected
+   and already reported on 2022+: persistence at t1/t3 and E2 at t2 in
+   `docs/direction_experiment_final.json`, and the naive band's coverage in
+   the README. A v2 second look would re-score the same models on the same
+   window.
+2. **The target series changes inside that window.** The Pink Sheet urea
+   price switches from f.o.b. Black Sea to f.o.b. Middle East in 2022-03, so
+   a 2022+ score mixes two different price series. That is a confound no v2
+   choice can fix.
+
+No v2 model, feature or band is therefore evaluated on 2022+.
