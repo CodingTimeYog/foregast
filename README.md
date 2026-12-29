@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/CodingTimeYog/foregast/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CodingTimeYog/foregast/actions/workflows/ci.yml)
 
-foreGASt is a data pipeline and evaluation for urea fertilizer prices: it loads gas and fertilizer data into Postgres, models it with dbt, and tests whether XGBoost can forecast prices 1–3 months ahead. The model did not reliably beat simple baselines, so the app and API serve a historical price range instead.
+foreGASt is a data pipeline and evaluation for urea fertilizer prices: it loads gas and fertilizer data into Postgres, models it with dbt, and tests whether XGBoost can forecast prices 1–3 months ahead. The model had higher price error than assuming no change and no reliable edge at predicting direction, so the app and API serve a historical price range instead.
 
 Started at HooHacks 2026 (1st Place, Finance track), where I worked with Damien, Miles Hall and Christopher Zhai. I've since rebuilt much of it on my own in this repo. The Monte Carlo and signal modules are still Damien's work.
 
@@ -19,7 +19,7 @@ Started at HooHacks 2026 (1st Place, Finance track), where I worked with Damien,
   | 90-day | $132.0 | **$92.2** |
 
 - **It had no reliable edge at predicting direction.** Over 128 forecasts at 90 days it was right 52.3% of the time, against 50.8% for assuming the last move continues: +1.6 points, 95% CI [−13.3, +17.2].
-- **So the app serves a simple historical price range:** today's price × how much urea moved over past 1, 2 and 3-month periods. It beat the model's range on 2015–2021 data, but missed all three months of the June–August 2026 crash, when the previous model range caught two.
+- **So the app serves a simple historical price range:** today's price × how much urea moved over past 1, 2 and 3-month periods. It beat the model's range on 2015–2021 data, but missed all three months of the June–August 2026 crash, when the previous model range caught two (generated afterwards, from data through May).
 
 Full tables, methods and caveats: **[docs/EVALUATION.md](docs/EVALUATION.md)**.
 
