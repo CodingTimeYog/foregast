@@ -104,4 +104,4 @@ pages/, app.py  Streamlit app
 docs/           evaluation, API guide, protocols, saved results
 ```
 
-Code is [MIT licensed](LICENSE). Data comes from the U.S. EIA and the World Bank and stays under their own terms. A personal portfolio project, not investment advice.
+Code is [MIT licensed](LICENSE). Data files and images are not covered by that license and stay under their owners' terms. Price data comes from the U.S. EIA and the World Bank. A personal portfolio project, not investment advice.
