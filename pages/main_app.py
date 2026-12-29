@@ -355,14 +355,6 @@ def build_state_df(cache: dict) -> pd.DataFrame:
 # ── Page setup ───────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Gas Forecast — Dashboard", page_icon="🌾", layout="wide", initial_sidebar_state="collapsed")
 
-# Load banner background image
-_banner_img_b64 = get_image_base64("image.png")
-_banner_bg_css = (
-    f"linear-gradient(135deg,rgba(14,60,25,0.80) 0%,rgba(16,80,36,0.72) 100%), url({_banner_img_b64})"
-    if _banner_img_b64
-    else "linear-gradient(135deg,#14532d 0%,#166534 55%,#15803d 100%)"
-)
-
 st.markdown("""
 <style>
     [data-testid='stSidebarNav'] { display: none; }
