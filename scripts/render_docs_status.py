@@ -11,10 +11,10 @@ and writes two self-contained HTML files:
                   linking to the real dbt docs and to results.html
   - results.html full table of test and freshness results
 
-Missing artifacts (e.g. a step was skipped) render as an empty section
-rather than erroring, since the run_results/sources.json files are
-expected to exist even when steps report failures upstream via
-continue-on-error.
+A check that produced no result is shown as "did not run" and counts as a
+failure. The workflow runs both steps with continue-on-error, so without this a
+crashed step would publish as "0 errors". The expected checks come from
+manifest.json; if that lists none, the whole section counts as not run.
 
 Usage (from project root):
     python scripts/render_docs_status.py \
@@ -33,6 +33,7 @@ from pathlib import Path
 PASS_STATUSES = {"pass", "success"}
 WARN_STATUSES = {"warn"}
 FAIL_STATUSES = {"fail", "error", "runtime error"}
+DID_NOT_RUN = "did not run"
 
 
 def _load_json(path: Path) -> dict:
@@ -50,6 +51,23 @@ def _node_name(manifest: dict, unique_id: str) -> str:
     return unique_id
 
 
+def _expected_tests(manifest: dict) -> list[str]:
+    return [uid for uid in manifest.get("nodes", {}) if uid.startswith("test.")]
+
+
+def _expected_freshness(manifest: dict) -> list[str]:
+    """Sources with a loaded_at_field and at least one freshness threshold."""
+    expected = []
+    for uid, source in manifest.get("sources", {}).items():
+        freshness = source.get("freshness") or {}
+        has_threshold = any(
+            (freshness.get(k) or {}).get("count") for k in ("warn_after", "error_after")
+        )
+        if source.get("loaded_at_field") and has_threshold:
+            expected.append(uid)
+    return expected
+
+
 def _status_class(status: str) -> str:
     status = (status or "").lower()
     if status in PASS_STATUSES:
@@ -58,15 +76,21 @@ def _status_class(status: str) -> str:
         return "warn"
     if status in FAIL_STATUSES:
         return "bad"
-    return "unknown"
+    return "not_run"        # DID_NOT_RUN, "skipped", or a status we don't recognise
+
+
+def _sort_key(row: dict) -> tuple:
+    return (_status_class(row["status"]) not in ("bad", "not_run"), row["name"])
 
 
 def _test_rows(run_results: dict, manifest: dict) -> list[dict]:
     rows = []
+    seen = set()
     for r in run_results.get("results", []):
         uid = r.get("unique_id", "")
         if not uid.startswith("test."):
             continue
+        seen.add(uid)
         rows.append(
             {
                 "name": _node_name(manifest, uid),
@@ -75,31 +99,61 @@ def _test_rows(run_results: dict, manifest: dict) -> list[dict]:
                 "execution_time": r.get("execution_time", 0.0),
             }
         )
-    rows.sort(key=lambda r: (_status_class(r["status"]) != "bad", r["name"]))
+    missing = [_node_name(manifest, uid) for uid in _expected_tests(manifest) if uid not in seen]
+    if not rows and not missing:
+        missing = ["all tests"]
+    rows += [
+        {"name": n, "status": DID_NOT_RUN, "message": "No result from dbt.", "execution_time": 0.0}
+        for n in missing
+    ]
+    rows.sort(key=_sort_key)
     return rows
 
 
 def _freshness_rows(sources: dict, manifest: dict) -> list[dict]:
     rows = []
+    seen = set()
     for r in sources.get("results", []):
         uid = r.get("unique_id", "")
+        seen.add(uid)
         criteria = r.get("criteria", {}) or {}
         rows.append(
             {
                 "name": _node_name(manifest, uid),
-                "status": r.get("status", "unknown"),
-                "max_loaded_at": r.get("max_loaded_at", ""),
-                "age_hours": round((r.get("max_loaded_at_time_ago_in_s") or 0) / 3600, 1),
+                # "runtime error" means dbt never got to compare a date.
+                "status": DID_NOT_RUN if r.get("status") == "runtime error" else r.get("status", "unknown"),
+                "max_loaded_at": r.get("max_loaded_at") or r.get("error") or "",
+                "age_hours": (
+                    round(r["max_loaded_at_time_ago_in_s"] / 3600, 1)
+                    if r.get("max_loaded_at_time_ago_in_s") is not None else None
+                ),
                 "warn_after": criteria.get("warn_after"),
                 "error_after": criteria.get("error_after"),
             }
         )
-    rows.sort(key=lambda r: (_status_class(r["status"]) != "bad", r["name"]))
+    missing = [uid for uid in _expected_freshness(manifest) if uid not in seen]
+    rows += [
+        {
+            "name": _node_name(manifest, uid),
+            "status": DID_NOT_RUN,
+            "max_loaded_at": "No result from dbt.",
+            "age_hours": None,
+            "warn_after": manifest["sources"][uid]["freshness"].get("warn_after"),
+            "error_after": manifest["sources"][uid]["freshness"].get("error_after"),
+        }
+        for uid in missing
+    ]
+    if not rows:
+        rows.append(
+            {"name": "all freshness checks", "status": DID_NOT_RUN, "max_loaded_at": "No result from dbt.",
+             "age_hours": None, "warn_after": None, "error_after": None}
+        )
+    rows.sort(key=_sort_key)
     return rows
 
 
 def _summarize(rows: list[dict]) -> dict:
-    counts = {"ok": 0, "warn": 0, "bad": 0, "unknown": 0}
+    counts = {"ok": 0, "warn": 0, "bad": 0, "not_run": 0}
     for r in rows:
         counts[_status_class(r["status"])] += 1
     return counts
@@ -121,7 +175,7 @@ th { background: #f5f5f5; }
 .badge.ok { background: #d4edda; color: #155724; }
 .badge.warn { background: #fff3cd; color: #856404; }
 .badge.bad { background: #f8d7da; color: #721c24; }
-.badge.unknown { background: #e2e3e5; color: #383d41; }
+.badge.not_run { background: #f8d7da; color: #721c24; }
 .summary { padding: 0.75rem 1rem; border-radius: 4px; background: #f5f5f5; margin: 1rem 0; }
 .summary.bad { background: #f8d7da; }
 a { color: #0b5ed7; }
@@ -131,12 +185,14 @@ a { color: #0b5ed7; }
 
 
 def render_index(test_counts: dict, freshness_counts: dict, generated_at: str) -> str:
-    overall_bad = test_counts["bad"] > 0 or freshness_counts["bad"] > 0
+    overall_bad = any(c["bad"] or c["not_run"] for c in (test_counts, freshness_counts))
     overall_class = "bad" if overall_bad else ("warn" if freshness_counts["warn"] else "ok")
     summary = (
-        f"Tests: {test_counts['ok']} passed, {test_counts['bad']} failed"
+        f"Tests: {test_counts['ok']} passed, {test_counts['bad']} failed, "
+        f"{test_counts['not_run']} did not run"
         f" &middot; Freshness: {freshness_counts['ok']} pass, "
-        f"{freshness_counts['warn']} warn, {freshness_counts['bad']} error"
+        f"{freshness_counts['warn']} warn, {freshness_counts['bad']} error, "
+        f"{freshness_counts['not_run']} did not run"
     )
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>foreGASt — dbt docs</title><style>{PAGE_CSS}</style></head>
@@ -156,14 +212,14 @@ def render_results(test_rows: list[dict], freshness_rows: list[dict], generated_
         f"<tr><td>{html.escape(r['name'])}</td><td>{_badge(r['status'])}</td>"
         f"<td>{html.escape(r['message'])}</td><td>{r['execution_time']:.2f}s</td></tr>"
         for r in test_rows
-    ) or '<tr><td colspan="4" class="muted">No test results (run_results.json missing or empty).</td></tr>'
+    )
 
     fresh_html = "".join(
         f"<tr><td>{html.escape(r['name'])}</td><td>{_badge(r['status'])}</td>"
-        f"<td>{html.escape(str(r['max_loaded_at']))}</td><td>{r['age_hours']}h</td>"
+        f"<td>{html.escape(str(r['max_loaded_at']))}</td><td>{'' if r['age_hours'] is None else str(r['age_hours']) + 'h'}</td>"
         f"<td>warn {html.escape(str(r['warn_after']))} / error {html.escape(str(r['error_after']))}</td></tr>"
         for r in freshness_rows
-    ) or '<tr><td colspan="5" class="muted">No freshness results (sources.json missing, empty, or no sources have loaded_at_field configured).</td></tr>'
+    )
 
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>foreGASt — test &amp; freshness results</title><style>{PAGE_CSS}</style></head>
