@@ -617,8 +617,7 @@ with tab_overview:
             insight_html = (
                 f'<div style="background:rgba(255,255,255,0.10);border-radius:8px;'
                 f'padding:8px 10px;font-size:0.68rem;color:#d1fae5;line-height:1.5;margin-top:6px;">'
-                f'💡 Nat gas {direction} {abs(ng_chg)*100:.0f}% last 30 days — '
-                f'watch for urea cost changes in 6–8 weeks.</div>'
+                f'💡 Nat gas {direction} {abs(ng_chg)*100:.0f}% last 30 days.</div>'
             )
         elif df.empty:
             insight_html = (
