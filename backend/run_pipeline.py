@@ -142,8 +142,8 @@ cache = {
         mc, current_urea, [t1_date.strftime(fmt), t2_date.strftime(fmt), t3_date.strftime(fmt)]
     ),
 
-    # DEPRECATED: the old BUY/WAIT/NEUTRAL call. Still written for one release
-    # so existing API consumers don't break; the app no longer displays it.
+    # DEPRECATED: the old BUY/WAIT/NEUTRAL call. Kept until schema_version 2 so
+    # existing API consumers don't break; the app no longer displays the call.
     "signal": signal,
 
     # Which band is served: "naive" (historical changes) or "model" (Monte Carlo).

@@ -131,7 +131,8 @@ The reason for the split: lineage. The merge logic and the source-precedence rul
 ### Key unchanged (and why it matters)
 
 - **`backend/src/ingestion/pipeline.py`** — Still the source of truth for `source='pipeline'` and for `load_full_history()`, which `run_pipeline.py` uses to build the chart payload. The legacy path is intentionally live.
-> **Deprecated since this document was written:** `generate_signal` (`backend/src/signals/engine.py`) and the BUY / WAIT / NEUTRAL signal it produces no longer drive the app. The app and API show a range view instead (`backend/src/signals/range_view.py`, `range_view` in the cache and API): the served P10–P90 per horizon plus the historical rise rate. `signal` is still written and returned for one release, marked deprecated, then removed. See the README's Limitations and API notes.
+
+> **Deprecated since this document was written:** `generate_signal` (`backend/src/signals/engine.py`) and the BUY / WAIT / NEUTRAL signal it produces no longer drive the app. The app and API show a range view instead (`backend/src/signals/range_view.py`, `range_view` in the cache and API): the served P10–P90 per horizon plus the historical rise rate. `signal` is still written and returned, marked deprecated, until `schema_version` 2. See [API.md](API.md).
 
 - **`backend/run_pipeline.py`** — Reads the parquet feature store, runs prediction / Monte Carlo / signal, and writes `cache.json`. None of this had to change because the feature store shape didn't change.
 - **`backend/src/features/engineer.py` daily-MA path** — `_load_daily_ng_features()` still reads `data/RNGWHHDd_..._30_day_moving.xls` directly. That XLS is also landed as `raw.henry_hub_spot_daily_xls` for future use, but the feature builder hasn't been switched over.

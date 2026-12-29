@@ -31,8 +31,9 @@ _RANGE_VIEW_DOC = (
 )
 
 _SIGNAL_DEPRECATION = (
-    "Deprecated: the BUY/WAIT/NEUTRAL call is kept for one release for existing consumers "
-    "and will be removed. No evaluated model beat naive baselines on direction; use range_view."
+    "Deprecated: the BUY/WAIT/NEUTRAL call stays for existing consumers until schema_version 2, "
+    "which must first provide ng_current, ng_change_30d and key_driver elsewhere. No evaluated "
+    "model showed a reliable direction edge over the baselines; use range_view."
 )
 
 
@@ -127,6 +128,8 @@ class MonteCarloStats(_Base):
 
 
 class ModelMetadata(_Base):
+    """Backtest of the XGBoost model. With band_method='naive' the served forecast is NOT this
+    model's output, so test_* does not describe the accuracy of what is served."""
     training_window_start: str
     training_window_end:   str
     test_rmse_t1: float
