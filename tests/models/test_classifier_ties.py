@@ -64,7 +64,7 @@ def test_holdout_metrics_clf_acc_uses_tie_rule():
 
 
 def test_direction_labels_unchanged_for_the_frozen_experiment():
-    """The pre-registered experiment trains on dir_t{h} with ties = 0; the
+    """The fixed-protocol experiment trains on dir_t{h} with ties = 0; the
     fix lives in training/scoring, not in the labels."""
     idx = pd.date_range("2020-01-01", periods=5, freq="MS")
     df = pd.DataFrame({"urea": [100.0, 100, 100, 100, 100]}, index=idx)

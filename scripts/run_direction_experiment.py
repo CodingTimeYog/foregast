@@ -1,5 +1,5 @@
 """
-Pre-registered direction-model experiment — docs/experiment_protocol.md.
+Fixed-protocol direction-model experiment — docs/experiment_protocol.md.
 
 Two stages:
   --stage dev   (default) Every row whose target month is 2022-01 or later
@@ -60,7 +60,7 @@ from src.models.forecaster import (  # noqa: E402
 )
 from src.models.splits import target_months, walk_forward_origins  # noqa: E402
 
-# ── Pre-registered constants (docs/experiment_protocol.md) — do not edit ──────
+# ── Protocol constants (docs/experiment_protocol.md) — do not edit ──────
 DEV_TARGET_END = pd.Timestamp("2022-01-01")     # dev targets strictly before this
 FINAL_START    = pd.Timestamp("2022-01-01")     # first final-test origin
 
@@ -216,7 +216,7 @@ def score_horizon(
         "acc_on_acted_ci95": _ci95(e4_boot) if len(e4_boot) else None,
         "abstention_rate": float(1 - act_on.mean()),
         "n_acted": int(act_on.sum()),
-        # Not pre-registered; context only: persistence on the same acted-on points.
+        # Not in the protocol; context only: persistence on the same acted-on points.
         "persistence_acc_on_same_points": float(np.nanmean(pers_on)) if act_on.any() else None,
     }
     return out

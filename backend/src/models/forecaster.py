@@ -240,7 +240,7 @@ def add_direction_labels(df: pd.DataFrame) -> pd.DataFrame:
     """Add dir_t{h} classifier labels: did urea rise between now and the
     target month? Ties (no change) are labelled 0 here; production training
     and scoring drop them (fit_direction_classifier, _clf_accuracy). The
-    pre-registered experiment in scripts/run_direction_experiment.py uses
+    fixed-protocol experiment in scripts/run_direction_experiment.py uses
     these labels as-is, as its protocol specifies, so this function is
     unchanged."""
     for horizon in [1, 2, 3]:
