@@ -19,6 +19,14 @@ import log_forecast as lf  # noqa: E402
 NOW = datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc)
 
 
+class _FrozenDatetime(datetime):
+    """datetime whose now() is always NOW, for code paths that read the clock themselves."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
+
 def _cache(as_of: str = "2026-09", shift: float = 0.0) -> dict:
     mc = {}
     for h in (1, 2, 3):
@@ -67,6 +75,9 @@ def test_new_month_appends_without_touching_earlier_rows(tmp_path):
 
 def test_cli_returns_error_on_duplicate_month(tmp_path, monkeypatch, capsys):
     import json
+    # main() reads the real clock, and the logger refuses a target month that has
+    # ended, so an unfrozen run of this fixed 2026-09 cache fails from 2026-11-01 on.
+    monkeypatch.setattr(lf, "datetime", _FrozenDatetime)
     cache_path, log_path = tmp_path / "cache.json", tmp_path / "log.csv"
     cache_path.write_text(json.dumps(_cache()), encoding="utf-8")
     monkeypatch.setenv("CACHE_PATH", str(cache_path))
