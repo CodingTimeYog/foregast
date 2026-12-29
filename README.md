@@ -104,4 +104,4 @@ pages/, app.py  Streamlit app
 docs/           evaluation, API guide, protocols, saved results
 ```
 
-Data from the U.S. EIA (public domain) and the World Bank Pink Sheet (publicly available). A personal portfolio project, not investment advice.
+Code is [MIT licensed](LICENSE). Data comes from the U.S. EIA and the World Bank and stays under their own terms. A personal portfolio project, not investment advice.
