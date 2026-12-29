@@ -1,0 +1,125 @@
+{
+  "what": "Holdout RMSE ($/mt) of the XGBoost price model under the original random split and under the chronological split that replaced it (commit 1df3010).",
+  "source": "Copied from local Weights & Biases run logs; the logs themselves are not in the repo.",
+  "random_split": {
+    "date": "2026-06-20",
+    "wandb_git_commit": "8ad7750",
+    "wandb_run_ids": {
+      "30_day": "nps7f7qm",
+      "60_day": "0hqlmm05",
+      "90_day": "xahkba5z"
+    },
+    "n_test": 50,
+    "shock_months_excluded": false,
+    "n_shock_months_in_test": {
+      "30_day": 0,
+      "60_day": 0,
+      "90_day": 1
+    },
+    "rmse": {
+      "30_day": 41.461,
+      "60_day": 63.836,
+      "90_day": 81.973
+    }
+  },
+  "chronological_split": {
+    "date": "2026-07-05",
+    "wandb_git_commit": "6c5e0ee",
+    "wandb_run_ids": {
+      "30_day": "5i8kwtx2",
+      "60_day": "6hlnxikp",
+      "90_day": "0fy0x390"
+    },
+    "n_test": 50,
+    "code_note": "Logged before the fix was committed, so the recorded commit is the one before 1df3010 and the runs used uncommitted code. See reproduction.",
+    "n_shock_months_in_test": {
+      "30_day": 3,
+      "60_day": 4,
+      "90_day": 5
+    },
+    "rmse_excluding_shock_months": {
+      "30_day": 71.73,
+      "60_day": 114.216,
+      "90_day": 134.971
+    },
+    "rmse_including_shock_months": {
+      "30_day": 78.59,
+      "60_day": 124.378,
+      "90_day": 134.2
+    }
+  },
+  "ratio_chronological_to_random": {
+    "excluding_shock_months": {
+      "30_day": 1.73,
+      "60_day": 1.79,
+      "90_day": 1.65
+    },
+    "including_shock_months": {
+      "30_day": 1.9,
+      "60_day": 1.95,
+      "90_day": 1.64
+    }
+  },
+  "how_to_read": [
+    "Shock months are forecasts whose target month is 2026-01 or later. The headline chronological RMSE leaves them out.",
+    "The random-split code never excluded shock months. By chance its test set held none at 30 and 60 days and one (2026-01) at 90 days, so the 90-day comparison also differs in that way.",
+    "The two test sets cover different periods: random months from 1999-05 to 2025-10, against forecasts made 2022-01 to 2026-02.",
+    "So the ratio is not a measure of leakage alone. test_period_difficulty shows how much harder the chronological test months were for a forecast with no model at all: a little at 30 and 60 days, not at 90."
+  ],
+  "reproduction": {
+    "date": "2026-12-29",
+    "method": "Trained commits 6c5e0ee and 1df3010 on one rebuilt dataset, with their original all-core thread setting.",
+    "result": "All RMSE values above matched to three decimals. The gas and storage data came from a local copy that is not in the repo (docs/EVALUATION.md, Reproduction notes).",
+    "single_thread_check": {
+      "note": "XGBoost results depend on the thread count, so this repeats the comparison with one thread.",
+      "random_split_rmse": {
+        "30_day": 41.91,
+        "60_day": 63.715,
+        "90_day": 80.346
+      },
+      "chronological_rmse_excluding_shock_months": {
+        "30_day": 75.947,
+        "60_day": 110.484,
+        "90_day": 139.105
+      },
+      "chronological_rmse_including_shock_months": {
+        "30_day": 80.778,
+        "60_day": 119.845,
+        "90_day": 138.394
+      },
+      "ratio_excluding_shock_months": {
+        "30_day": 1.81,
+        "60_day": 1.73,
+        "90_day": 1.73
+      },
+      "ratio_including_shock_months": {
+        "30_day": 1.93,
+        "60_day": 1.88,
+        "90_day": 1.72
+      }
+    }
+  },
+  "test_period_difficulty": {
+    "method": "RMSE of a no-change forecast (future price = today's price) on the same two test sets, computed 2026-12-29 on the rebuilt dataset.",
+    "random_split_rmse": {
+      "30_day": 48.5,
+      "60_day": 73.0,
+      "90_day": 104.2
+    },
+    "chronological_rmse_excluding_shock_months": {
+      "30_day": 57.0,
+      "60_day": 81.7,
+      "90_day": 98.5
+    },
+    "ratio_excluding_shock_months": {
+      "30_day": 1.18,
+      "60_day": 1.12,
+      "90_day": 0.95
+    },
+    "ratio_including_shock_months": {
+      "30_day": 1.37,
+      "60_day": 1.45,
+      "90_day": 1.24
+    }
+  }
+}

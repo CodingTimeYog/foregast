@@ -62,7 +62,9 @@ def get_urea_forecast(
         urea_history=payload["urea_history"],
         natgas_history=payload["natgas_history"],
         forecast=_build_forecast(payload),
+        range_view=payload.get("range_view"),
         signal=payload["signal"],
+        band_method=payload.get("band_method", "model"),
         monte_carlo=payload["monte_carlo"],
         sim_t2_distribution=payload["sim_t2_distribution"],
         model_metadata=payload["model_metadata"],
@@ -80,7 +82,9 @@ def get_urea_summary(
         generated_at=payload["generated_at"],
         as_of_date=payload["as_of_date"],
         forecast=_build_forecast(payload),
+        range_view=payload.get("range_view"),
         signal=payload["signal"],
+        band_method=payload.get("band_method", "model"),
     )
 
 
@@ -112,6 +116,7 @@ def get_urea_monte_carlo(
     payload = store.read()
     _set_cache_headers(response, store)
     return MonteCarloBundle(
+        band_method=payload.get("band_method", "model"),
         monte_carlo=payload["monte_carlo"],
         sim_t2_distribution=payload["sim_t2_distribution"],
     )

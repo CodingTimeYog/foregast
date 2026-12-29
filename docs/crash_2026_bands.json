@@ -1,0 +1,51 @@
+{
+  "generated_by": "scripts/check_crash_2026.py",
+  "as_of": "2026-05",
+  "price_at_forecast": 770.5,
+  "naive_training_rows": 327,
+  "note": "Retrospective, one episode, three overlapping windows. previous_model_band is copied from the API response of the 2026-05 forecast, generated 2026-09-22 (after these outcomes, from data through 2026-05). It used holdout residuals, so it is not the model band scored in walkforward_bands_dev.json.",
+  "rows": [
+    {
+      "target_month": "2026-06",
+      "actual": 453.1,
+      "naive_band": [
+        682.6,
+        883.3
+      ],
+      "naive_covered": false,
+      "previous_model_band": [
+        571.8,
+        762.6
+      ],
+      "previous_model_covered": false
+    },
+    {
+      "target_month": "2026-07",
+      "actual": 400.0,
+      "naive_band": [
+        654.7,
+        955.5
+      ],
+      "naive_covered": false,
+      "previous_model_band": [
+        320.9,
+        610.8
+      ],
+      "previous_model_covered": true
+    },
+    {
+      "target_month": "2026-08",
+      "actual": 390.0,
+      "naive_band": [
+        626.4,
+        1020.7
+      ],
+      "naive_covered": false,
+      "previous_model_band": [
+        240.2,
+        597.5
+      ],
+      "previous_model_covered": true
+    }
+  ]
+}

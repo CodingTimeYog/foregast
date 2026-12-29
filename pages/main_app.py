@@ -81,7 +81,29 @@ if not st.session_state.get("logged_in"):
 if "s" not in st.query_params and st.session_state.get("_session_token"):
     st.query_params["s"] = st.session_state["_session_token"]
 
-CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "processed", "cache.json")
+# Same CACHE_PATH the pipeline writes and the API reads (blank -> repo default).
+CACHE_PATH = os.environ.get("CACHE_PATH", "").strip() or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "data", "processed", "cache.json")
+
+
+def _current_price(cache, default=400):
+    """Current urea price from the range view (falls back to the deprecated signal)."""
+    rv = (cache or {}).get("range_view") or {}
+    return rv.get("current_price") or (cache or {}).get("signal", {}).get("currentPrice", default) or default
+
+
+def _range_h(cache, h):
+    """Served range for horizon h (1-3) as a dict with p10/p50/p90/historical_rise_rate."""
+    rv = (cache or {}).get("range_view") or {}
+    for row in rv.get("horizons", []):
+        if row["horizon"] == h:
+            return row
+    mc = (cache or {}).get("monte_carlo", {})
+    # Only a naive band's rise rate is a historical base rate; a model band's
+    # prob_rising is a model probability and must not be shown under that label.
+    naive = (cache or {}).get("band_method") == "naive"
+    return {"p10": mc.get(f"p10_t{h}", 0), "p50": mc.get(f"p50_t{h}", 0), "p90": mc.get(f"p90_t{h}", 0),
+            "historical_rise_rate": mc.get(f"prob_rising_t{h}") if naive else None}
 
 
 def load_cache():
@@ -255,7 +277,7 @@ def get_fertilizer_totals(crops_df: pd.DataFrame) -> dict:
     """
     # Use N_INTENSITY_LBS_PER_ACRE constant + current urea price from cache
     _cache = load_cache()
-    current_price_per_mt = (_cache or {}).get("signal", {}).get("currentPrice", 400)
+    current_price_per_mt = _current_price(_cache)
     # Convert $/mt → $/lb of urea → $/lb of N (urea is 46% N)
     cost_per_lb_n = (current_price_per_mt / LBS_PER_MT) / UREA_N_CONTENT
     default_n_lbs = 100  # lbs N/acre for unknown crops
@@ -279,9 +301,8 @@ def build_state_df(cache: dict) -> pd.DataFrame:
       color           — RGBA list for PyDeck heat gradient
       tooltip         — HTML tooltip string
     """
-    sig           = cache.get("signal", {})
-    current_price = sig.get("currentPrice", 0) or 1  # guard against zero division
-    forecast_t2   = sig.get("forecast_t2", current_price)
+    current_price = _current_price(cache, 1)  # guard against zero division
+    forecast_t2   = _range_h(cache, 2)["p50"] or current_price   # served 60-day median
     price_chg_pct = (forecast_t2 - current_price) / current_price * 100
 
     rows = []
@@ -522,7 +543,7 @@ def _build_cost_bars_html(df: pd.DataFrame, fert_totals: dict) -> str:
         return '<div style="color:#86efac;font-size:0.75rem;opacity:0.7;">Add crops to see breakdown.</div>'
 
     _cache = load_cache()
-    cur_p = (_cache or {}).get("signal", {}).get("currentPrice", 400) or 400
+    cur_p = _current_price(_cache)
     cost_per_lb_n = (cur_p / LBS_PER_MT) / UREA_N_CONTENT
 
     from collections import defaultdict
@@ -576,8 +597,9 @@ with tab_overview:
     n_crops       = int(df["crop_name"].nunique()) if not df.empty else 0
 
     sig           = (cache or {}).get("signal", {})
-    cur_price     = sig.get("currentPrice", 0) or 0
-    signal_label  = sig.get("signal", "N/A")
+    cur_price     = _current_price(cache, 0)
+    _r2           = _range_h(cache, 2)
+    range_t2_txt  = f"${_r2['p10']:.0f}–${_r2['p90']:.0f}" if _r2["p90"] else "N/A"
     ng_chg        = sig.get("ng_change_30d", 0) or 0
 
     urea_hist     = (cache or {}).get("urea_history", None)
@@ -641,8 +663,8 @@ with tab_overview:
             </div>
             <div>
               <div style="font-size:0.52rem;color:#6ee7b7;text-transform:uppercase;
-                          letter-spacing:0.5px;">60-Day Signal</div>
-              <div style="font-size:0.85rem;font-weight:700;color:#fff;margin-top:1px;">{signal_label}</div>
+                          letter-spacing:0.5px;">60-Day Range (P10–P90)</div>
+              <div style="font-size:0.85rem;font-weight:700;color:#fff;margin-top:1px;">{range_t2_txt}</div>
             </div>
           </div>
           <div style="border-top:1px solid rgba(255,255,255,0.12);padding-top:8px;">
@@ -760,7 +782,7 @@ with tab_overview:
                 st.markdown('</div>', unsafe_allow_html=True)
 
                 # Insight cards
-                _c2p   = (cache or {}).get("signal", {}).get("currentPrice", 400) or 400
+                _c2p   = _current_price(cache)
                 _cplbn = (_c2p / LBS_PER_MT) / UREA_N_CONTENT
                 crop_costs = {}
                 for crop_name in df["crop_name"].unique():
@@ -900,14 +922,14 @@ with tab_overview:
                     st.session_state["_pie_filter_saved"] = st.session_state.get("pie_season_filter", None)
                     st.rerun()
 
-        # Signal pill
-        _sig_colors = {
-            "BUY_NOW": "#ef4444", "CONSIDER_BUYING": "#f59e0b",
-            "WAIT": "#22c55e", "NEUTRAL": "#6b7280",
-        }
-        _dot_color = _sig_colors.get(signal_label, "#6b7280")
-        _rationale = sig.get("rationale", "Run pipeline for signal.")
-        _rationale_short = _rationale[:70] + ("…" if len(_rationale) > 70 else "")
+        # Range pill (replaces the old BUY/WAIT signal pill)
+        _rr = _r2.get("historical_rise_rate")
+        _dot_color = "#6b7280"
+        signal_label = f"60-day range {range_t2_txt}"
+        _rationale_short = (
+            f"urea rose in {_rr*100:.0f}% of past 60-day periods (historical base rate, not a prediction)"
+            if _rr is not None else "see the range view for details"
+        )
         st.markdown(f"""
         <div style="background:#fff;border:1.5px solid #d1fae5;border-radius:8px;
                     padding:8px 12px;display:flex;align-items:flex-start;gap:8px;margin-top:8px;">
@@ -931,47 +953,36 @@ with tab_fertilizer:
             "Run `python backend/run_pipeline.py` first to generate `data/processed/cache.json`."
         )
     else:
-        sig  = cache["signal"]
+        sig  = cache["signal"]      # deprecated; only the nat-gas context fields are read
         mc   = cache["monte_carlo"]
         fc   = cache["forecast"]
-        meta = cache["model_metadata"]
+        band_method = cache.get("band_method", "model")
+        is_naive = band_method == "naive"
 
-        SIGNAL_COLORS = {
-            "BUY_NOW":         "#ef4444",
-            "CONSIDER_BUYING": "#f59e0b",
-            "WAIT":            "#22c55e",
-            "NEUTRAL":         "#6b7280",
-        }
-        color = SIGNAL_COLORS.get(sig.get("signal", "NEUTRAL"), "#6b7280")
-
-        # ── SECTION 1: BUY SIGNAL ─────────────────────────────────────────────
-        st.subheader("📡 Buy Signal")
+        # ── SECTION 1: PRICE RANGE (replaces the old BUY/WAIT signal) ─────────
+        st.subheader("📏 Price Range — Next 3 Months")
         with st.expander("ℹ️ How to read this"):
             st.markdown("""
-**Why natural gas?** Urea (the most common nitrogen fertilizer) is manufactured from natural gas.
-When nat gas prices rise, fertilizer factories pay more, and that cost passes to farmers 4–8 weeks later.
-This model exploits that lag to give you advance warning.
+**No buy/wait call.** foreGASt tested its forecasting models against simple baselines and none
+of them reliably predicted whether urea would rise or fall (see the project README), so the app
+no longer gives a BUY / WAIT recommendation.
 
-**The four signals:**
-| Signal | Meaning |
-|---|---|
-| 🔴 **BUY NOW** | Prices forecast to rise >8% in 60 days with high confidence — lock in supply today |
-| 🟡 **CONSIDER BUYING** | Moderate upward pressure — partial pre-purchase recommended |
-| 🟢 **WAIT** | Prices forecast to fall — buying now would cost more than waiting |
-| ⚫ **NEUTRAL** | No strong signal — forecast is flat and probability is evenly split |
-
-**Confidence** is the Monte Carlo probability that price will be higher in 60 days.
-**Best month** is whichever of the 3 forecast months has the lowest median simulated price.
+**What you see instead:**
+- **Range (P10–P90)** — today's price × the 10th–90th percentile of past price changes over the
+  same number of months. In 8 of 10 past periods, the price change fell inside this range.
+- **Rose in X% of past periods** — how often urea went up over that many months historically.
+  This is a **historical base rate, not a prediction** about this year.
             """)
 
-        cur_price = sig.get("currentPrice", 0) or 1
-        fc_t2     = sig.get("forecast_t2", cur_price)
+        cur_price = _current_price(cache, 1)
+        _r2       = _range_h(cache, 2)
+        fc_t2     = _r2["p50"] or cur_price
         pct_chg   = (fc_t2 - cur_price) / cur_price * 100
-        prob_r    = sig.get("prob_rising", 0)
+        prob_r    = _r2.get("historical_rise_rate")
         ng_cur    = sig.get("ng_current", 0)
         ng_chg    = sig.get("ng_change_30d", 0)
 
-        pct_color  = "#22c55e" if pct_chg >= 0 else "#ef4444"
+        pct_color  = "#6b7280"
         pct_arrow  = "▲" if pct_chg >= 0 else "▼"
         ng_color   = "#22c55e" if ng_chg >= 0 else "#ef4444"
         ng_arrow   = "▲" if ng_chg >= 0 else "▼"
@@ -985,14 +996,15 @@ This model exploits that lag to give you advance warning.
           </div>
           <div style="flex:1;border:1.5px solid #d1fae5;border-radius:10px;padding:14px 16px;
                       background:#fff;box-shadow:inset 0 0 0 3px rgba(34,197,94,0.08);">
-            <div style="font-size:0.65rem;color:#6b7280;margin-bottom:6px;">60-Day Forecast (t2)</div>
-            <div style="font-size:1.4rem;font-weight:700;color:#14532d;">${fc_t2:.0f}/mt</div>
-            <div style="font-size:0.75rem;color:{pct_color};margin-top:4px;">{pct_arrow} {pct_chg:+.1f}%</div>
+            <div style="font-size:0.65rem;color:#6b7280;margin-bottom:6px;">60-Day Range (P10–P90)</div>
+            <div style="font-size:1.4rem;font-weight:700;color:#14532d;">${_r2['p10']:.0f}–${_r2['p90']:.0f}</div>
+            <div style="font-size:0.75rem;color:{pct_color};margin-top:4px;">median ${fc_t2:.0f} ({pct_arrow} {pct_chg:+.1f}%)</div>
           </div>
           <div style="flex:1;border:1.5px solid #d1fae5;border-radius:10px;padding:14px 16px;
                       background:#fff;box-shadow:inset 0 0 0 3px rgba(34,197,94,0.08);">
-            <div style="font-size:0.65rem;color:#6b7280;margin-bottom:6px;">Prob. Rising (60d)</div>
-            <div style="font-size:1.4rem;font-weight:700;color:#14532d;">{prob_r*100:.0f}%</div>
+            <div style="font-size:0.65rem;color:#6b7280;margin-bottom:6px;">Rose in past 60-day periods</div>
+            <div style="font-size:1.4rem;font-weight:700;color:#14532d;">{(f"{prob_r*100:.0f}%" if prob_r is not None else "—")}</div>
+            <div style="font-size:0.7rem;color:#6b7280;margin-top:4px;">historical base rate, not a prediction</div>
           </div>
           <div style="flex:1;border:1.5px solid #d1fae5;border-radius:10px;padding:14px 16px;
                       background:#fff;box-shadow:inset 0 0 0 3px rgba(34,197,94,0.08);">
@@ -1003,40 +1015,35 @@ This model exploits that lag to give you advance warning.
         </div>
         """, unsafe_allow_html=True)
 
-        st.markdown(f"""
-        <div style="background:{color}22; border-left:4px solid {color}; padding:16px;
-                    border-radius:6px; margin:12px 0 4px 0;">
-            <span style="font-size:1.35rem; font-weight:bold; color:{color};">
-                {sig.get('recommendation', 'N/A')}
-            </span>
-            &nbsp;&nbsp;
-            <span style="color:#666; font-size:0.88rem;">
-                Confidence: {sig.get('confidence', 0)*100:.0f}%
-                &nbsp;|&nbsp; {sig.get('key_driver', 'N/A')}
-                &nbsp;|&nbsp; Best month: {sig.get('bestMonth', 'N/A')} (${sig.get('bestPrice', 0):.0f}/mt)
-            </span>
-            <br>
-            <span style="color:#444; font-size:0.95rem; margin-top:8px; display:block;">
-                {sig.get('rationale', '')}
-            </span>
-        </div>
-        """, unsafe_allow_html=True)
+        _rows = []
+        for _h in (1, 2, 3):
+            _r = _range_h(cache, _h)
+            _rate = _r.get("historical_rise_rate")
+            _rows.append({
+                "Month": fc["labels"][_h - 1],
+                "P10 ($/mt)": round(_r["p10"]), "P50 ($/mt)": round(_r["p50"]), "P90 ($/mt)": round(_r["p90"]),
+                "Rose in past periods": f"{_rate*100:.0f}%" if _rate is not None else "—",
+            })
+        st.dataframe(pd.DataFrame(_rows), hide_index=True, width="stretch")
+        st.caption(
+            "'Rose in past periods' is a historical base rate, not a prediction. "
+            + ("Range from past price changes (naive band)." if band_method == "naive"
+               else "Range from the model's Monte Carlo band.")
+        )
 
         st.divider()
 
         # ── SECTION 2: PRICE FORECAST CHART ───────────────────────────────────
-        st.subheader("📈 Urea Price History + XGBoost Forecast")
+        st.subheader("📈 Urea Price History + 3-Month Range")
         with st.expander("ℹ️ How to read this"):
             st.markdown("""
 **Blue line** — actual urea spot prices ($/metric ton) from Jan 2018 to the most recent data month.
 
-**Red dashed line** — the XGBoost machine-learning model's point forecast for the next 3 months.
-XGBoost learns patterns between natural gas prices, storage levels, momentum, and seasonality to
-predict where urea prices are heading.
+**Red dashed line** — the served median (P50) for the next 3 months: today's price × the median
+past price change over that many months. It is not a model prediction of direction.
 
-**Red shaded band** — the 80% Monte Carlo confidence interval. The model ran 10,000 simulated futures
-and this band captures the middle 80% of outcomes. If the band is wide, uncertainty is high.
-If it's narrow, the model is more confident.
+**Red shaded band** — the served 80% range (P10–P90): today's price × the 10th–90th percentile of
+past price changes. A forecasting model's band was tested against this one and scored worse.
 
 **Nat Gas overlay (toggle)** — shows US natural gas spot price on the right axis (green dotted line), **shifted forward 5 months** to align with its actual effect on urea prices. Urea is manufactured from natural gas; a price move in nat gas takes ~4–6 months to pass through to fertilizer markets. The shift makes the correlation visible: nat gas spikes should line up with urea spikes on the chart.
             """)
@@ -1074,7 +1081,7 @@ If it's narrow, the model is more confident.
             fill="toself",
             fillcolor="rgba(239,68,68,0.12)",
             line=dict(color="rgba(0,0,0,0)"),
-            name="80% MC Band",
+            name="80% range (P10–P90)",
             hoverinfo="skip",
         ))
         fig_fc.add_trace(go.Scatter(
@@ -1085,9 +1092,9 @@ If it's narrow, the model is more confident.
         ))
         fig_fc.add_trace(go.Scatter(
             x=bridge_x, y=bridge_mean,
-            name="XGBoost Forecast",
+            name="Served median (P50)",
             line=dict(color="#ef4444", width=2.5, dash="dash"),
-            hovertemplate="$%{y:.0f}/mt<extra>Forecast (median)</extra>",
+            hovertemplate="$%{y:.0f}/mt<extra>Served median (P50)</extra>",
         ))
         fig_fc.add_trace(go.Scatter(
             x=_labels_to_dates(fc["labels"]), y=fc["mean"],
@@ -1126,28 +1133,33 @@ If it's narrow, the model is more confident.
         st.plotly_chart(fig_fc, width='stretch')
         st.caption(
             f"As-of: {cache.get('as_of_date', 'N/A')}. "
-            "Shaded region = 80% Monte Carlo confidence band (p10–p90, 10,000 simulated paths). "
-            f"Generated: {cache.get('generated_at', 'N/A')[:10]}."
+            + ("Shaded region = 80% range (P10–P90) from past price changes. " if is_naive else
+               "Shaded region = the model's 80% Monte Carlo band (P10–P90, 10,000 simulated prices). ")
+            + f"Generated: {cache.get('generated_at', 'N/A')[:10]}."
         )
 
         st.divider()
 
-        # ── SECTION 3: MONTE CARLO DISTRIBUTION ───────────────────────────────
-        st.subheader("🎲 Monte Carlo Price Distribution — 60-Day Horizon")
-        st.markdown("Each bar shows how often a simulated price landed in that range across **10,000 paths**.")
+        # ── SECTION 3: PRICE DISTRIBUTION ──────────────────────────────────────
+        st.subheader("🎲 Price Distribution — 60-Day Horizon")
+        st.markdown(
+            "Each bar shows how often a price landed in that range: **today's price × each past "
+            "60-day change**." if band_method == "naive" else
+            "Each bar shows how often a simulated price landed in that range across **10,000 paths**."
+        )
         with st.expander("ℹ️ How to read this"):
             st.markdown("""
-**What is Monte Carlo simulation?**
-Instead of giving you one forecast number, we run 10,000 "what-if" scenarios by adding realistic
-random variation (drawn from the model's historical error distribution) to the XGBoost prediction.
-The result is a full picture of the range of possible outcomes, not just a point estimate.
+**Where the distribution comes from:**
+Each past 60-day urea price change is applied to today's price. The histogram shows the range of
+outcomes history suggests, not just one number. (If the app is switched to the model band, this
+becomes 10,000 Monte Carlo draws around the model's forecast instead.)
 
 **The three lines:**
 | Line | Meaning |
 |---|---|
-| 🟢 **P10 — Optimistic** | Only 10% of simulations ended up *below* this price. A best-case scenario. |
-| 🟡 **P50 — Median** | Half of simulations were above, half below. The most likely single outcome. |
-| 🔴 **P90 — Pessimistic** | Only 10% of simulations ended up *above* this price. A worst-case budget number. |
+| 🟢 **P10 — Optimistic** | Only 10% of the outcomes shown fall *below* this price. A low-cost case. |
+| 🟡 **P50 — Median** | Half of the outcomes shown are above, half below. |
+| 🔴 **P90 — Pessimistic** | Only 10% of the outcomes shown fall *above* this price. A high-cost budget number. |
 
 **How to use this as a farmer:** The P90 is your "disaster planning" number — the price you'd pay
 if things go badly. Budget fertilizer costs using P90, hope for P10.
@@ -1159,7 +1171,7 @@ if things go badly. Budget fertilizer costs using P90, hope for P10.
             nbinsx=60,
             marker_color="#2563eb",
             opacity=0.75,
-            name="Simulated Prices",
+            name="Prices",
         ))
         for label, val, clr in [
             ("P10 (Optimistic)",  mc["p10_t2"], "#16a34a"),
@@ -1173,8 +1185,8 @@ if things go badly. Budget fertilizer costs using P90, hope for P10.
                 annotation_position="top right",
             )
         fig_mc.update_layout(
-            xaxis_title="Simulated Urea Price ($/mt) at t+2 months",
-            yaxis_title="Frequency (paths)",
+            xaxis_title="Urea price ($/mt) at t+2 months",
+            yaxis_title="Count",
             plot_bgcolor="#f9fbf9",
             paper_bgcolor="white",
             font=dict(color="#333"),
@@ -1222,7 +1234,7 @@ if things go badly. Budget fertilizer costs using P90, hope for P10.
 - **Pre-purchased %** — if you've already locked in some supply, slide this up to remove it from the calculation
 
 **The table shows three scenarios for each of the next 3 months:**
-- **Forecast Price** — XGBoost's point estimate (median of 10,000 simulations)
+- **Forecast Price** — the served median (P50) for that month
 - **P10 Low** — your cost if prices land in the optimistic 10th percentile
 - **P90 High** — your cost if prices land in the pessimistic 90th percentile
 
@@ -1271,31 +1283,34 @@ Your cost = urea needed × forecast price.
 
         st.divider()
 
-        # ── SECTION 4b: PRE-PURCHASE OPTIMIZER (CVaR) ─────────────────────────
-        st.subheader("🎯 Pre-Purchase Optimizer")
-        st.markdown("Finds the statistically **optimal split** between buying fertilizer now vs. waiting.")
+        # ── SECTION 4b: PRE-PURCHASE SCENARIO (P90) ───────────────────────────
+        st.subheader("🎯 Pre-Purchase Scenario")
+        st.markdown(
+            "Shows how a split between buying now and waiting changes with your risk setting. "
+            "It is a **scenario calculator, not a recommendation**."
+        )
         with st.expander("ℹ️ How to use this"):
             st.markdown("""
-**The core question:** Should you buy all your fertilizer today, wait until planting, or split the difference?
+**What it compares:** buying all your fertilizer today, waiting until planting, or splitting the two.
 
 **How it works:**
-The optimizer runs 10,000 simulated future price paths and finds the exact buy-now fraction that
-minimizes your *blended* cost — balancing expected savings against worst-case risk.
+The calculator draws 10,000 prices from a normal curve fitted to the served P10–P90 range, then finds
+the buy-now fraction with the lowest *blended* score of expected cost and high-end cost. The result
+follows from that range and your risk setting. It does not predict which way prices will move.
 
 **Risk tolerance:**
-- **Conservative** — heavily penalizes expensive surprises. Will recommend buying more now to avoid risk.
-- **Balanced** — equal weight on expected cost and downside protection.
-- **Aggressive** — prioritizes the lowest expected cost, accepting more price uncertainty.
+- **Conservative** — puts the most weight on high-end cost.
+- **Balanced** — puts similar weight on expected and high-end cost.
+- **Aggressive** — puts the most weight on expected cost.
 
-**The math (CVaR):** The algorithm minimizes `(1−α)·Expected Cost + α·CVaR₉₀`, where α is your
-risk weight. CVaR₉₀ is the average cost across the worst 10% of simulations — a professional
-risk metric used in commodity trading desks.
+**The math:** the score is `(1−α)·Expected Cost + α·P90 Cost`, where α is your risk weight. P90 cost
+is the 90th percentile: the cost exceeded in only 10% of the draws.
 
-**Three-strategy comparison:** Buy All Now (no risk, today's price locked in) vs. the Optimal Split
-(★ recommended) vs. Wait Entirely (full price risk, possible savings or overrun).
+**Three-strategy comparison:** Buy All Now (no risk, today's price locked in) vs. the Lowest-Score Split
+vs. Wait Entirely (full price risk, possible savings or overrun).
 
-**The curve chart** shows the objective value at every possible buy-now fraction. The amber line is
-the mathematical optimum — any other split costs you more in expectation.
+**The curve chart** shows the score at every possible buy-now fraction. The amber line marks the
+lowest score under these assumptions. That is not the same as the lowest cost you will end up paying.
             """)
 
         opt_c1, opt_c2 = st.columns(2)
@@ -1313,7 +1328,9 @@ the mathematical optimum — any other split costs you more in expectation.
 
         horizon_key = {1: "t1", 2: "t2", 3: "t3"}[months_to_plant]
         p50_h = mc[f"p50_{horizon_key}"]
-        std_h = meta[f"residual_std_{horizon_key}"]
+        # Spread implied by the SERVED P10-P90 band (normal approx: P90-P10 = 2 x 1.2816 sd),
+        # so this projection matches whichever band_method is served.
+        std_h = (mc[f"p90_{horizon_key}"] - mc[f"p10_{horizon_key}"]) / 2.5631
 
         rng      = np.random.default_rng(seed=42)
         mc_paths = rng.normal(loc=p50_h, scale=std_h, size=10_000).clip(50, 2000)
@@ -1345,34 +1362,34 @@ the mathematical optimum — any other split costs you more in expectation.
         pct_now      = round(f_star * 100)
         pct_wait     = 100 - pct_now
         save_vs_wait = exp_wait - exp_opt
-        save_sign    = "save" if save_vs_wait >= 0 else "costs"
+        cost_word    = "lower" if save_vs_wait >= 0 else "higher"
 
         rec_color = "#16a34a" if pct_now >= 60 else ("#f59e0b" if pct_now >= 30 else "#2563eb")
         st.markdown(
             f"<div style='border:2px solid {rec_color};border-radius:12px;"
             f"padding:16px 20px;background:{rec_color}18;margin-bottom:12px;'>"
             f"<span style='font-size:1.05rem;font-weight:700;color:{rec_color};'>"
-            f"Optimal split: Buy {pct_now}% now · Wait on {pct_wait}%</span><br>"
+            f"Lowest-score split for these settings: {pct_now}% now · {pct_wait}% later</span><br>"
             f"<span style='color:#555;font-size:0.85rem;'>"
-            f"Lock in <b style='color:#111;'>{mt_now:.1f} mt</b> at today's "
+            f"That is <b style='color:#111;'>{mt_now:.1f} mt</b> at today's "
             f"<b style='color:#111;'>${cur:,.0f}/mt</b> — "
-            f"defer <b style='color:#111;'>{mt_wait:.1f} mt</b> until closer to planting.  "
-            f"Expected to <b style='color:#111;'>{save_sign} ${abs(save_vs_wait):,.0f}</b> "
-            f"vs. waiting entirely.</span></div>",
+            f"and <b style='color:#111;'>{mt_wait:.1f} mt</b> closer to planting.  "
+            f"Under these assumptions, expected cost is <b style='color:#111;'>${abs(save_vs_wait):,.0f} {cost_word}</b> "
+            f"than waiting entirely. A scenario, not a recommendation.</span></div>",
             unsafe_allow_html=True,
         )
 
         oc1, oc2, oc3 = st.columns(3)
         for col, label, exp, p10, p90, is_opt in [
             (oc1, "Buy All Now",                exp_now,  p10_now,  p90_now,  False),
-            (oc2, f"Optimal ({pct_now}% now)",  exp_opt,  p10_opt,  p90_opt,  True),
+            (oc2, f"Split ({pct_now}% now)",  exp_opt,  p10_opt,  p90_opt,  True),
             (oc3, "Wait Entirely",              exp_wait, p10_wait, p90_wait, False),
         ]:
             if is_opt:
                 border = "2px solid #f59e0b"
             else:
                 border = "1.5px solid #d1d5db"
-            badge = "★ RECOMMENDED" if is_opt else ""
+            badge = "LOWEST SCORE" if is_opt else ""
             with col:
                 st.markdown(
                     f"<div style='border:{border};border-radius:10px;"
@@ -1399,12 +1416,12 @@ the mathematical optimum — any other split costs you more in expectation.
         ))
         fig_opt.add_vline(
             x=f_star * 100, line_color="#f59e0b", line_width=2, line_dash="dash",
-            annotation_text=f" Optimal: {pct_now}%",
+            annotation_text=f" Lowest score: {pct_now}%",
             annotation_font_color="#f59e0b",
         )
         fig_opt.update_layout(
             xaxis_title="Fraction purchased now (%)",
-            yaxis_title=f"({1-alpha:.0%}) · E[cost]  +  ({alpha:.0%}) · CVaR₉₀",
+            yaxis_title=f"({1-alpha:.0%}) · E[cost]  +  ({alpha:.0%}) · P90[cost]",
             plot_bgcolor="#f9fbf9", paper_bgcolor="white",
             font=dict(color="#333"), height=260,
             margin=dict(t=20, b=40, l=60, r=20),
@@ -1412,9 +1429,9 @@ the mathematical optimum — any other split costs you more in expectation.
         )
         st.plotly_chart(fig_opt, width='stretch')
         st.caption(
-            f"Objective minimised at **{pct_now}%** · "
+            f"Lowest score at **{pct_now}%** · "
             f"Risk tolerance: {risk_label} (α = {alpha}) · "
-            f"Horizon: {months_to_plant}-month MC forecast (residual σ = ${std_h:.0f}/mt)"
+            f"Horizon: {months_to_plant} month(s) · normal curve fitted to the served P10–P90 range (σ = ${std_h:.0f}/mt)"
         )
 
         st.divider()
@@ -1428,17 +1445,18 @@ the mathematical optimum — any other split costs you more in expectation.
             st.markdown("""
 **Three cards, three choices:**
 - **Buy Now** — you pay today's spot price, no uncertainty. This is your baseline.
-- **Wait 30 Days** — you defer to next month. The price range shown is the Monte Carlo P10–P90 band.
+- **Wait 30 Days** — you defer to next month. The price range shown is the served P10–P90 range.
 - **Wait 60 Days** — defer two months. Higher uncertainty (wider band), but more time for prices to move.
 
 **Badge colors:**
 - 🔵 **BASELINE** — the reference point (buy now)
-- 🟢 **SAVE X%** — the model forecasts you'd pay less by waiting
-- 🟡 **X% CHANCE HIGHER** — moderate risk the price will rise if you wait
-- 🔴 **X% CHANCE HIGHER** — high probability waiting costs you more
+- 🟢 **MEDIAN X% LOWER** — the served median is below today's price
+- 🟡 **ROSE IN X% OF PAST PERIODS** — the price rose in fewer than 70% of past periods this long
+- 🔴 **ROSE IN X% OF PAST PERIODS** — the price rose in 70% or more of them
 
-**"Prob cheaper than now"** — the percentage of Monte Carlo simulations where the future price
-ended up *below* today's price. Above 50% means waiting is more likely to save money.
+**"Did not rise in X% of past periods"** — the share of past periods in which the price ended at or
+below its starting level: a historical base rate, not a prediction. (If the app is switched to the
+model band, these figures are model probabilities and are labeled that way.)
 
 **Your cost range** — P10 (best case) to P90 (worst case) applied to your urea quantity.
             """)
@@ -1459,7 +1477,10 @@ ended up *below* today's price. Above 50% means waiting is more likely to save m
                 "label":    "Wait 30 Days",
                 "sublabel": fc["labels"][0],
                 "p10": mc["p10_t1"], "p50": mc["p50_t1"], "p90": mc["p90_t1"],
-                "prob_rising": _prob_rising(mc["p50_t1"], meta["residual_std_t1"]),
+                "prob_rising": mc.get(
+                    "prob_rising_t1",
+                    _prob_rising(mc["p50_t1"], (mc["p90_t1"] - mc["p10_t1"]) / 2.5631),
+                ),
             },
             {
                 "label":    "Wait 60 Days",
@@ -1485,7 +1506,10 @@ ended up *below* today's price. Above 50% means waiting is more likely to save m
             cost_str       = f"${c_p50:,.0f}"
             cost_range_str = f"${c_p10:,.0f} – ${c_p90:,.0f}"
             delta_str      = "No price risk — cost locked in" if is_baseline else f"vs Buy Now:  {delta:+,.0f}  ({delta_pct:+.1f}%)"
-            prob_str       = "&nbsp;" if is_baseline else f"Prob cheaper than now:  {prob_save_pct:.0f}%"
+            prob_str       = "&nbsp;" if is_baseline else (
+                f"Did not rise in {prob_save_pct:.0f}% of past periods" if is_naive
+                else f"Model probability of no rise: {prob_save_pct:.0f}%"
+            )
 
             if is_baseline:
                 border = "#2563eb"
@@ -1496,7 +1520,7 @@ ended up *below* today's price. Above 50% means waiting is more likely to save m
                 border = "#16a34a"
                 bg = "rgba(22,163,74,0.07)"
                 b_col = "#16a34a"
-                badge  = f"SAVE {abs(delta_pct):.1f}%"
+                badge  = f"MEDIAN {abs(delta_pct):.1f}% LOWER"
             else:
                 pct_up = s["prob_rising"] * 100
                 if pct_up < 70:
@@ -1507,7 +1531,10 @@ ended up *below* today's price. Above 50% means waiting is more likely to save m
                     border = "#ef4444"
                     bg = "rgba(239,68,68,0.07)"
                     b_col = "#ef4444"
-                badge = f"{pct_up:.0f}% CHANCE HIGHER"
+                badge = (
+                    f"ROSE IN {pct_up:.0f}% OF PAST PERIODS" if is_naive
+                    else f"MODEL: {pct_up:.0f}% CHANCE HIGHER"
+                )
 
             delta_col = "#64748b" if is_baseline else ("#16a34a" if delta <= 0 else "#ef4444")
             prob_col  = "#16a34a" if prob_save_pct >= 50 else "#f59e0b"
@@ -1526,7 +1553,7 @@ ended up *below* today's price. Above 50% means waiting is more likely to save m
                     f"<div style='font-size:0.76rem;color:#64748b;margin-bottom:12px;'>{range_str}</div>"
                     f"<hr style='border:none;border-top:1px solid #e5e7eb;margin:12px 0;'>"
                     f"<div style='font-size:0.7rem;color:#64748b;text-transform:uppercase;"
-                    f"letter-spacing:0.05em;'>Your cost (expected)</div>"
+                    f"letter-spacing:0.05em;'>Your cost (median)</div>"
                     f"<div style='font-size:1.5rem;font-weight:700;color:#111;margin:2px 0;'>{cost_str}</div>"
                     f"<div style='font-size:0.76rem;color:#475569;margin-bottom:10px;'>"
                     f"Range: {cost_range_str}</div>"
@@ -1537,9 +1564,11 @@ ended up *below* today's price. Above 50% means waiting is more likely to save m
                 )
 
         st.caption(
-            "Prices from Monte Carlo simulation (10,000 paths).  "
-            "P10 = optimistic, P50 = median, P90 = pessimistic.  "
-            "Probability uses a normal approximation over test-period residuals."
+            ("Prices = today's price × past price changes over the same number of months.  " if is_naive else
+             "Prices from the model's Monte Carlo band (10,000 simulated prices).  ")
+            + "P10 = low-cost case, P50 = median, P90 = high-cost case.  "
+            + ("Percentages are historical base rates, not predictions." if is_naive else
+               "Percentages are model probabilities.")
         )
 
 
@@ -1552,9 +1581,9 @@ with tab_map:
     if cache is None:
         st.warning("No forecast data found. Run `python backend/run_pipeline.py` first.")
     else:
-        sig_map  = cache.get("signal", {})
-        cur_p    = sig_map.get("currentPrice", 0) or 1
-        fc_p     = sig_map.get("forecast_t2", cur_p)
+        cur_p    = _current_price(cache, 1)
+        _rmap    = _range_h(cache, 2)
+        fc_p     = _rmap["p50"] or cur_p
         chg_pct  = (fc_p - cur_p) / cur_p * 100
         chg_sign = "▲" if chg_pct >= 0 else "▼"
 
@@ -1588,8 +1617,8 @@ Iowa has ~12.9 million acres of corn + 9.4 million acres of soybeans. When urea 
 Iowa farmers collectively face ~$57M in added fertilizer costs. That's why they light up red.
 
 **"60-day cost impact" mode** switches height and color to show the *dollar change* driven
-specifically by the current model forecast — which states gain or lose the most from this
-particular price move.
+by the served 60-day median (today's price × the median past 60-day change), which shows which
+states gain or lose the most from a typical price move. It is not a forecast of direction.
 
 **Interacting with the map:**
 - Left-click + drag to pan or rotate (3-D mode)
@@ -1599,8 +1628,10 @@ particular price move.
 
         hm1, hm2, hm3 = st.columns(3)
         hm1.metric("Current Urea", f"${cur_p:.0f}/mt")
-        hm2.metric("60-Day Forecast", f"${fc_p:.0f}/mt", delta=f"{chg_pct:+.1f}%")
-        hm3.metric("Signal", sig_map.get("signal", "N/A"))
+        hm2.metric("60-Day Median (P50)", f"${fc_p:.0f}/mt", delta=f"{chg_pct:+.1f}%")
+        _rr_map = _rmap.get("historical_rise_rate")
+        hm3.metric("Rose in past 60-day periods", f"{_rr_map*100:.0f}%" if _rr_map is not None else "—",
+                   help="Historical base rate, not a prediction.")
 
         # ── Build state dataset ────────────────────────────────────────────
         state_df = build_state_df(cache)

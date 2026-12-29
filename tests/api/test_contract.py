@@ -77,3 +77,81 @@ def test_cache_unavailable_returns_503_with_retry_after():
         assert r.json()["code"] == "cache_unavailable"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_range_view_is_served_with_base_rate_label(client):
+    for path in ("/forecast/urea", "/forecast/urea/summary"):
+        body = client.get(path).json()
+        rv = body["range_view"]
+        assert rv["rise_rate_label"] == "historical base rate, not a prediction"
+        assert [h["horizon"] for h in rv["horizons"]] == [1, 2, 3]
+        assert rv["horizons"][1]["p10"] == 615.0 and rv["horizons"][1]["historical_rise_rate"] == 0.52
+        assert body["band_method"] == "naive"
+
+
+def test_signal_is_still_served_but_marked_deprecated(client):
+    """Kept for one release so existing consumers don't break; flagged in OpenAPI."""
+    assert client.get("/forecast/urea").json()["signal"]["signal"] == "NEUTRAL"
+    spec = client.get("/openapi.json").json()["components"]["schemas"]
+    for model in ("ForecastBundle", "ForecastSummary"):
+        assert spec[model]["properties"]["signal"].get("deprecated") is True, model
+
+
+def test_natgas_fields_stay_available_under_schema_version_1(client):
+    """signal is the only source of these fields, and consumers read them. Dropping
+    signal means bumping schema_version and providing them somewhere else first."""
+    for path in ("/forecast/urea", "/forecast/urea/summary"):
+        body = client.get(path).json()
+        assert body["schema_version"] == 1, path
+        for field in ("current_price", "ng_current", "ng_change_30d", "key_driver"):
+            assert body["signal"][field] is not None, (path, field)
+
+
+@pytest.mark.parametrize("cached, served", [("naive", "naive"), ("model", "model"), (None, "model")])
+def test_band_method_is_always_present(cache_fixture, cached, served):
+    """Field meanings depend on band_method (docs/API.md), so every forecast route must
+    return it, including for caches written before the field existed (those are 'model')."""
+    from datetime import datetime, timezone
+
+    from fastapi.testclient import TestClient
+    from api.cache_store import get_cache_store
+    from api.main import app
+    payload = {k: v for k, v in cache_fixture.items() if k != "band_method"}
+    if cached is not None:
+        payload["band_method"] = cached
+
+    class _Store:
+        def read(self):
+            return payload
+
+        def mtime(self):
+            return datetime(2026, 7, 1, tzinfo=timezone.utc)
+
+    app.dependency_overrides[get_cache_store] = lambda: _Store()
+    try:
+        for path in ("/forecast/urea", "/forecast/urea/summary", "/monte-carlo/urea"):
+            assert TestClient(app).get(path).json()["band_method"] == served, path
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_cache_without_range_view_still_serves(fake_cache_store, cache_fixture):
+    """Caches written before range_view existed return range_view = null, not a 500."""
+    from fastapi.testclient import TestClient
+    from api.cache_store import get_cache_store
+    from api.main import app
+    old = {k: v for k, v in cache_fixture.items() if k not in ("range_view", "band_method")}
+
+    class _Old:
+        def read(self):
+            return old
+
+        def mtime(self):
+            return fake_cache_store.mtime()
+
+    app.dependency_overrides[get_cache_store] = lambda: _Old()
+    try:
+        body = TestClient(app).get("/forecast/urea").json()
+        assert body["range_view"] is None and body["band_method"] == "model"
+    finally:
+        app.dependency_overrides.clear()

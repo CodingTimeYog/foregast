@@ -1,0 +1,37 @@
+{
+  "generated_by": "scripts/check_mc_coverage.py",
+  "nominal_coverage": 0.8,
+  "note": "Bands are built from walk-forward CV residuals (training-pool-only, never touches the holdout), so coverage measured against the chronological holdout is out-of-sample, not circular.",
+  "results": {
+    "t1": {
+      "n": 47,
+      "hits": 40,
+      "coverage": 0.851063829787234,
+      "coverage_ci95_lo": 0.7231437757640645,
+      "coverage_ci95_hi": 0.9259328000356829,
+      "mean_band_width": 263.4254643933452,
+      "cv_residual_mean": 53.73729204526155,
+      "cv_residual_std": 101.5682096323114
+    },
+    "t2": {
+      "n": 46,
+      "hits": 36,
+      "coverage": 0.782608695652174,
+      "coverage_ci95_lo": 0.6442631262842106,
+      "coverage_ci95_hi": 0.8773909467543745,
+      "mean_band_width": 300.6674245387331,
+      "cv_residual_mean": 58.032669825575084,
+      "cv_residual_std": 115.71400152188635
+    },
+    "t3": {
+      "n": 45,
+      "hits": 36,
+      "coverage": 0.8,
+      "coverage_ci95_lo": 0.6617703088385799,
+      "coverage_ci95_hi": 0.8910387319216871,
+      "mean_band_width": 308.97677604933966,
+      "cv_residual_mean": 46.214255451117616,
+      "cv_residual_std": 120.46715893462535
+    }
+  }
+}

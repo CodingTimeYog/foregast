@@ -17,7 +17,15 @@ from api.cache_store import CacheUnavailable
 from api.routes import forecast as forecast_routes
 from api.routes import health as health_routes
 
-app = FastAPI(title="Foregast Forecast API", version="1.0.0")
+app = FastAPI(
+    title="Foregast Forecast API",
+    version="1.0.0",
+    description=(
+        "Read-only urea forecast cache. **Check `band_method` before interpreting forecast "
+        "fields.** With `naive`, several fields keep their names under `schema_version` 1 but "
+        "describe historical price changes, not model output. The full list is in `docs/API.md`."
+    ),
+)
 
 # CORS — permissive for local development only. MUST be locked down before any
 # public deploy: replace allow_origins=["*"] with the explicit frontend origin(s),

@@ -1,0 +1,368 @@
+{
+  "generated_by": "scripts/run_direction_experiment.py",
+  "protocol": "docs/experiment_protocol.md",
+  "stage": "dev",
+  "dev_target_end_exclusive": "2022-01",
+  "small_features": [
+    "urea_mom_1m",
+    "urea_mom_3m",
+    "urea_zscore_12m",
+    "ng_mom_3m",
+    "ng_mom_6m",
+    "storage_zscore",
+    "season_q1",
+    "season_q2",
+    "season_q3",
+    "season_q4"
+  ],
+  "runtime_seconds": 182.5,
+  "results": {
+    "t1": {
+      "n": 76,
+      "n_effective_windows": 76.0,
+      "up_rate": 0.5789473684210527,
+      "n_persistence_zero_change": 4,
+      "methods": {
+        "E0": {
+          "acc": 0.5,
+          "acc_ci95": [
+            0.3815789473684211,
+            0.618421052631579
+          ],
+          "diff_vs_persistence": -0.03947368421052633,
+          "diff_vs_persistence_ci95": [
+            -0.21052631578947367,
+            0.11842105263157898
+          ],
+          "diff_vs_majority": -0.07894736842105265,
+          "diff_vs_majority_ci95": [
+            -0.23684210526315785,
+            0.0789473684210526
+          ]
+        },
+        "E1": {
+          "acc": 0.631578947368421,
+          "acc_ci95": [
+            0.5263157894736842,
+            0.7368421052631579
+          ],
+          "brier": 0.2345521420029899,
+          "diff_vs_persistence": 0.09210526315789469,
+          "diff_vs_persistence_ci95": [
+            -0.052631578947368474,
+            0.2368421052631579
+          ],
+          "diff_vs_majority": 0.05263157894736836,
+          "diff_vs_majority_ci95": [
+            -0.10526315789473684,
+            0.22368421052631582
+          ]
+        },
+        "E2": {
+          "acc": 0.5657894736842105,
+          "acc_ci95": [
+            0.4473684210526316,
+            0.6710526315789473
+          ],
+          "brier": 0.2493777341919252,
+          "diff_vs_persistence": 0.02631578947368418,
+          "diff_vs_persistence_ci95": [
+            -0.09210526315789475,
+            0.14473684210526316
+          ],
+          "diff_vs_majority": -0.013157894736842146,
+          "diff_vs_majority_ci95": [
+            -0.13157894736842113,
+            0.10526315789473684
+          ]
+        },
+        "E3": {
+          "acc": 0.5657894736842105,
+          "acc_ci95": [
+            0.4605263157894737,
+            0.6710526315789473
+          ],
+          "brier": 0.25055680125213214,
+          "diff_vs_persistence": 0.02631578947368418,
+          "diff_vs_persistence_ci95": [
+            -0.052631578947368474,
+            0.10526315789473684
+          ],
+          "diff_vs_majority": -0.013157894736842146,
+          "diff_vs_majority_ci95": [
+            -0.15789473684210525,
+            0.13157894736842107
+          ]
+        },
+        "persistence": {
+          "acc": 0.5394736842105263,
+          "acc_ci95": [
+            0.42105263157894735,
+            0.6578947368421053
+          ]
+        },
+        "majority": {
+          "acc": 0.5789473684210527,
+          "acc_ci95": [
+            0.4605263157894737,
+            0.6842105263157895
+          ]
+        },
+        "coin_flip": {
+          "acc": 0.5
+        }
+      },
+      "E4": {
+        "acc_on_acted": 0.5660377358490566,
+        "acc_on_acted_ci95": [
+          0.4339622641509434,
+          0.6964285714285714
+        ],
+        "abstention_rate": 0.3026315789473685,
+        "n_acted": 53,
+        "persistence_acc_on_same_points": 0.5849056603773585
+      },
+      "origins": [
+        "2015-01",
+        "2021-11"
+      ],
+      "n_origins": 83,
+      "selection": {
+        "selected": "persistence",
+        "cleared_bar": []
+      }
+    },
+    "t2": {
+      "n": 79,
+      "n_effective_windows": 39.5,
+      "up_rate": 0.5063291139240507,
+      "n_persistence_zero_change": 3,
+      "methods": {
+        "E0": {
+          "acc": 0.4936708860759494,
+          "acc_ci95": [
+            0.379746835443038,
+            0.620253164556962
+          ],
+          "diff_vs_persistence": 0.07594936708860761,
+          "diff_vs_persistence_ci95": [
+            -0.07594936708860756,
+            0.2531645569620253
+          ],
+          "diff_vs_majority": -0.012658227848101278,
+          "diff_vs_majority_ci95": [
+            -0.189873417721519,
+            0.17721518987341772
+          ]
+        },
+        "E1": {
+          "acc": 0.5189873417721519,
+          "acc_ci95": [
+            0.4050632911392405,
+            0.6329113924050633
+          ],
+          "brier": 0.25963529735361174,
+          "diff_vs_persistence": 0.10126582278481011,
+          "diff_vs_persistence_ci95": [
+            -0.07594936708860761,
+            0.3037974683544304
+          ],
+          "diff_vs_majority": 0.012658227848101222,
+          "diff_vs_majority_ci95": [
+            -0.17721518987341767,
+            0.20253164556962028
+          ]
+        },
+        "E2": {
+          "acc": 0.5949367088607594,
+          "acc_ci95": [
+            0.46835443037974683,
+            0.7088607594936709
+          ],
+          "brier": 0.24101120922708008,
+          "diff_vs_persistence": 0.17721518987341767,
+          "diff_vs_persistence_ci95": [
+            0.03797468354430378,
+            0.32911392405063294
+          ],
+          "diff_vs_majority": 0.08860759493670878,
+          "diff_vs_majority_ci95": [
+            -0.0382911392405064,
+            0.22784810126582272
+          ]
+        },
+        "E3": {
+          "acc": 0.5063291139240507,
+          "acc_ci95": [
+            0.379746835443038,
+            0.6329113924050633
+          ],
+          "brier": 0.25775644659926805,
+          "diff_vs_persistence": 0.08860759493670889,
+          "diff_vs_persistence_ci95": [
+            -0.08860759493670889,
+            0.2784810126582278
+          ],
+          "diff_vs_majority": 0.0,
+          "diff_vs_majority_ci95": [
+            -0.15189873417721522,
+            0.15189873417721522
+          ]
+        },
+        "persistence": {
+          "acc": 0.4177215189873418,
+          "acc_ci95": [
+            0.3037974683544304,
+            0.5189873417721519
+          ]
+        },
+        "majority": {
+          "acc": 0.5063291139240507,
+          "acc_ci95": [
+            0.379746835443038,
+            0.6329113924050633
+          ]
+        },
+        "coin_flip": {
+          "acc": 0.5
+        }
+      },
+      "E4": {
+        "acc_on_acted": 0.575,
+        "acc_on_acted_ci95": [
+          0.4,
+          0.7567567567567568
+        ],
+        "abstention_rate": 0.49367088607594933,
+        "n_acted": 40,
+        "persistence_acc_on_same_points": 0.425
+      },
+      "origins": [
+        "2015-01",
+        "2021-10"
+      ],
+      "n_origins": 82,
+      "selection": {
+        "selected": "E2",
+        "cleared_bar": [
+          "E2"
+        ]
+      }
+    },
+    "t3": {
+      "n": 80,
+      "n_effective_windows": 26.666666666666668,
+      "up_rate": 0.4875,
+      "n_persistence_zero_change": 1,
+      "methods": {
+        "E0": {
+          "acc": 0.4875,
+          "acc_ci95": [
+            0.3625,
+            0.6375
+          ],
+          "diff_vs_persistence": 0.03749999999999998,
+          "diff_vs_persistence_ci95": [
+            -0.13750000000000007,
+            0.25
+          ],
+          "diff_vs_majority": 0.0,
+          "diff_vs_majority_ci95": [
+            -0.1875,
+            0.22499999999999998
+          ]
+        },
+        "E1": {
+          "acc": 0.55,
+          "acc_ci95": [
+            0.425,
+            0.6875
+          ],
+          "brier": 0.2798091192696165,
+          "diff_vs_persistence": 0.10000000000000003,
+          "diff_vs_persistence_ci95": [
+            -0.08749999999999997,
+            0.31250000000000006
+          ],
+          "diff_vs_majority": 0.06250000000000006,
+          "diff_vs_majority_ci95": [
+            -0.11250000000000004,
+            0.2625
+          ]
+        },
+        "E2": {
+          "acc": 0.5625,
+          "acc_ci95": [
+            0.425,
+            0.6875
+          ],
+          "brier": 0.24820921840841645,
+          "diff_vs_persistence": 0.11249999999999999,
+          "diff_vs_persistence_ci95": [
+            -0.07499999999999996,
+            0.30000000000000004
+          ],
+          "diff_vs_majority": 0.07500000000000001,
+          "diff_vs_majority_ci95": [
+            -0.0625,
+            0.21249999999999997
+          ]
+        },
+        "E3": {
+          "acc": 0.5125,
+          "acc_ci95": [
+            0.4,
+            0.6375
+          ],
+          "brier": 0.2584261830039624,
+          "diff_vs_persistence": 0.062499999999999944,
+          "diff_vs_persistence_ci95": [
+            -0.125,
+            0.28750000000000003
+          ],
+          "diff_vs_majority": 0.024999999999999967,
+          "diff_vs_majority_ci95": [
+            -0.11250000000000004,
+            0.175
+          ]
+        },
+        "persistence": {
+          "acc": 0.45,
+          "acc_ci95": [
+            0.325,
+            0.55
+          ]
+        },
+        "majority": {
+          "acc": 0.4875,
+          "acc_ci95": [
+            0.35,
+            0.625
+          ]
+        },
+        "coin_flip": {
+          "acc": 0.5
+        }
+      },
+      "E4": {
+        "acc_on_acted": 0.6078431372549019,
+        "acc_on_acted_ci95": [
+          0.42857142857142855,
+          0.7959278155706726
+        ],
+        "abstention_rate": 0.36250000000000004,
+        "n_acted": 51,
+        "persistence_acc_on_same_points": 0.39215686274509803
+      },
+      "origins": [
+        "2015-01",
+        "2021-09"
+      ],
+      "n_origins": 81,
+      "selection": {
+        "selected": "persistence",
+        "cleared_bar": []
+      }
+    }
+  }
+}

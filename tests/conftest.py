@@ -98,6 +98,17 @@ def cache_fixture() -> dict:
             "prob_20pct_increase_t2": 0.02,
         },
         "sim_t2_distribution": [650.0, 660.0, 670.0, 680.0, 690.0],
+        "band_method": "naive",
+        "range_view": {
+            "band_method": "naive", "current_price": 655.0,
+            "rise_rate_label": "historical base rate, not a prediction",
+            "basis": "test",
+            "horizons": [
+                {"horizon": 1, "label": "Jul 2026", "p10": 630.0, "p50": 660.0, "p90": 690.0, "historical_rise_rate": 0.53},
+                {"horizon": 2, "label": "Aug 2026", "p10": 615.0, "p50": 670.0, "p90": 725.0, "historical_rise_rate": 0.52},
+                {"horizon": 3, "label": "Sep 2026", "p10": 610.0, "p50": 675.0, "p90": 740.0, "historical_rise_rate": 0.54},
+            ],
+        },
         "model_metadata": {
             "training_window_start": "1997-01",
             "training_window_end":   "2021-12",

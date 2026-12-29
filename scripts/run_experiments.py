@@ -1,9 +1,11 @@
 """
 Seed-sensitivity sweep for the holdout evaluation.
 
-Training is fully deterministic for a fixed random_state (verified: repeated
-runs produce byte-identical metadata), so averaging repeated same-seed runs is
-meaningless. What IS worth knowing is how much the reported holdout metrics
+Training is deterministic for a fixed random_state AND a fixed thread count:
+XGBoost's multithreaded float summation order depends on the number of
+threads, so results differ across thread counts (and therefore across
+machines when n_jobs=-1). XGB_PARAMS / XGB_CLF_PARAMS pin n_jobs=1, which
+makes repeated same-seed runs identical, so averaging them is meaningless. What IS worth knowing is how much the reported holdout metrics
 move when the XGBoost random_state changes — i.e. whether the headline numbers
 are a lucky seed. This script refits the evaluation models across N seeds using
 the exact chronological split from forecaster.train() and reports the spread
@@ -29,22 +31,14 @@ from src.features.engineer import FEATURE_COLS, TARGET_COLS, load_feature_store 
 from src.models.forecaster import (  # noqa: E402
     HOLDOUT_START,
     SHOCK_TARGET_START,
+    XGB_CLF_PARAMS,
     XGB_PARAMS,
+    _clf_accuracy,
     _directional_accuracy,
     _rmse,
+    fit_direction_classifier,
 )
-
-# Mirrors the classifier params in forecaster.train() (defined locally there).
-XGB_CLF_PARAMS = {
-    "n_estimators":     100,
-    "max_depth":        5,
-    "learning_rate":    0.05,
-    "subsample":        0.8,
-    "colsample_bytree": 0.8,
-    "objective":        "binary:logistic",
-    "random_state":     42,
-    "n_jobs":           -1,
-}
+from src.models.splits import holdout_split, recency_weights, shock_mask  # noqa: E402
 
 
 def sweep(n_seeds: int) -> None:
@@ -65,34 +59,33 @@ def sweep(n_seeds: int) -> None:
             y_reg = df[target_col]
             y_clf = df[f"dir_t{horizon}"]
 
-            target_month = X_all.index + pd.DateOffset(months=horizon)
-            train_mask   = np.asarray(target_month < holdout_start)
-            test_mask    = np.asarray(X_all.index >= holdout_start)
+            train_mask, test_mask = holdout_split(X_all.index, horizon, holdout_start)
 
             X_tv, y_tv, y_tv_cl = X_all[train_mask], y_reg[train_mask], y_clf[train_mask]
             X_test              = X_all[test_mask]
             y_test, y_test_dir  = y_reg[test_mask], y_clf[test_mask]
 
-            t = (X_tv.index - X_tv.index.min()).days.astype(float)
-            w = np.asarray(1.0 + 0.5 * (t / t.max()))
+            w = recency_weights(X_tv.index)
 
             model = xgb.XGBRegressor(**{**XGB_PARAMS, "random_state": seed})
             model.fit(X_tv, y_tv, sample_weight=w)
-            clf = xgb.XGBClassifier(**{**XGB_CLF_PARAMS, "random_state": seed})
-            clf.fit(X_tv, y_tv_cl, sample_weight=w)
+            clf = fit_direction_classifier(
+                X_tv, y_tv, df.loc[X_tv.index, "urea"], y_tv_cl, w,
+                params={**XGB_CLF_PARAMS, "random_state": seed},
+            )
 
             test_preds = model.predict(X_test)
             dir_preds  = clf.predict(X_test)
             y_prev     = df.loc[X_test.index, "urea"].values
 
-            pre = np.asarray(X_test.index + pd.DateOffset(months=horizon) < shock_start)
+            pre = ~shock_mask(X_test.index, horizon, shock_start)
             results[horizon]["rmse"].append(_rmse(y_test.values[pre], test_preds[pre]))
             results[horizon]["dir_acc"].append(
                 _directional_accuracy(y_test.values[pre], test_preds[pre], y_prev[pre])
             )
-            results[horizon]["clf_acc"].append(
-                float(np.mean(dir_preds[pre] == y_test_dir.values[pre]))
-            )
+            results[horizon]["clf_acc"].append(_clf_accuracy(
+                dir_preds[pre], y_test_dir.values[pre], np.sign(y_test.values[pre] - y_prev[pre])
+            ))
         print("done")
 
     print(f"\nPre-shock holdout metric spread across {n_seeds} seeds")
