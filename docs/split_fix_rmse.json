@@ -64,7 +64,7 @@
     "Shock months are forecasts whose target month is 2026-01 or later. The headline chronological RMSE leaves them out.",
     "The random-split code never excluded shock months. By chance its test set held none at 30 and 60 days and one (2026-01) at 90 days, so the 90-day comparison also differs in that way.",
     "The two test sets cover different periods: random months from 1999-05 to 2025-10, against forecasts made 2022-01 to 2026-02.",
-    "So the ratio is not a measure of leakage alone. Part of it is that the recent period was harder to forecast."
+    "So the ratio is not a measure of leakage alone. test_period_difficulty shows how much harder the chronological test months were for a forecast with no model at all: a little at 30 and 60 days, not at 90."
   ],
   "reproduction": {
     "date": "2026-12-29",
@@ -97,6 +97,29 @@
         "60_day": 1.88,
         "90_day": 1.72
       }
+    }
+  },
+  "test_period_difficulty": {
+    "method": "RMSE of a no-change forecast (future price = today's price) on the same two test sets, computed 2026-12-29 on the rebuilt dataset.",
+    "random_split_rmse": {
+      "30_day": 48.5,
+      "60_day": 73.0,
+      "90_day": 104.2
+    },
+    "chronological_rmse_excluding_shock_months": {
+      "30_day": 57.0,
+      "60_day": 81.7,
+      "90_day": 98.5
+    },
+    "ratio_excluding_shock_months": {
+      "30_day": 1.18,
+      "60_day": 1.12,
+      "90_day": 0.95
+    },
+    "ratio_including_shock_months": {
+      "30_day": 1.37,
+      "60_day": 1.45,
+      "90_day": 1.24
     }
   }
 }
