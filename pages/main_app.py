@@ -355,14 +355,6 @@ def build_state_df(cache: dict) -> pd.DataFrame:
 # ── Page setup ───────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Gas Forecast — Dashboard", page_icon="🌾", layout="wide", initial_sidebar_state="collapsed")
 
-# Load banner background image
-_banner_img_b64 = get_image_base64("image.png")
-_banner_bg_css = (
-    f"linear-gradient(135deg,rgba(14,60,25,0.80) 0%,rgba(16,80,36,0.72) 100%), url({_banner_img_b64})"
-    if _banner_img_b64
-    else "linear-gradient(135deg,#14532d 0%,#166534 55%,#15803d 100%)"
-)
-
 st.markdown("""
 <style>
     [data-testid='stSidebarNav'] { display: none; }
@@ -617,8 +609,7 @@ with tab_overview:
             insight_html = (
                 f'<div style="background:rgba(255,255,255,0.10);border-radius:8px;'
                 f'padding:8px 10px;font-size:0.68rem;color:#d1fae5;line-height:1.5;margin-top:6px;">'
-                f'💡 Nat gas {direction} {abs(ng_chg)*100:.0f}% last 30 days — '
-                f'watch for urea cost changes in 6–8 weeks.</div>'
+                f'💡 Nat gas {direction} {abs(ng_chg)*100:.0f}% last 30 days.</div>'
             )
         elif df.empty:
             insight_html = (
@@ -1045,21 +1036,19 @@ past price change over that many months. It is not a model prediction of directi
 **Red shaded band** — the served 80% range (P10–P90): today's price × the 10th–90th percentile of
 past price changes. A forecasting model's band was tested against this one and scored worse.
 
-**Nat Gas overlay (toggle)** — shows US natural gas spot price on the right axis (green dotted line), **shifted forward 5 months** to align with its actual effect on urea prices. Urea is manufactured from natural gas; a price move in nat gas takes ~4–6 months to pass through to fertilizer markets. The shift makes the correlation visible: nat gas spikes should line up with urea spikes on the chart.
+**Nat Gas overlay (toggle)** — Natural gas and urea prices over the same dates, not shifted. Gas is
+the main feedstock for nitrogen fertilizer, but our tests found no usable forecast from it.
             """)
 
         show_ng = st.toggle("Overlay Natural Gas prices (secondary axis)", value=False)
 
-        def _labels_to_dates(labels, shift_months=0):
+        def _labels_to_dates(labels):
             """Convert 'Mon YYYY' strings to ISO date strings for proper Plotly time axis."""
             from datetime import datetime
-            from dateutil.relativedelta import relativedelta
             out = []
             for lbl in labels:
                 try:
                     dt = datetime.strptime(lbl, "%b %Y")
-                    if shift_months:
-                        dt = dt + relativedelta(months=shift_months)
                     out.append(dt.strftime("%Y-%m-01"))
                 except ValueError:
                     out.append(lbl)

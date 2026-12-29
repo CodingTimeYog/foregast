@@ -1,6 +1,7 @@
 """
-Signal engine — combines forecast + Monte Carlo output into a plain-English
-buy/wait recommendation that a farmer can act on.
+Signal engine (deprecated): the old rule-based BUY / WAIT / NEUTRAL label, kept in
+the API until schema_version 2. The rationale text gives no advice, because the
+evaluation found no reliable direction edge (docs/EVALUATION.md).
 """
 
 from datetime import date
@@ -25,33 +26,22 @@ def generate_signal(forecast: dict, mc: dict, ng_change_30d: float) -> dict:
     if pct_change > 0.08 and prob_rising > 0.65:
         signal  = "BUY_NOW"
         urgency = "HIGH"
-        rationale = (
-            f"Urea prices are forecast to rise {pct_change*100:.0f}% over the next 60 days "
-            f"with {prob_rising*100:.0f}% probability. Consider purchasing inputs soon."
-        )
     elif pct_change > 0.04 or prob_rising > 0.55:
         signal  = "CONSIDER_BUYING"
         urgency = "MODERATE"
-        rationale = (
-            f"Prices lean upward ({pct_change*100:+.0f}% forecast at 60 days) "
-            f"but uncertainty is moderate. Partial pre-purchase may make sense."
-        )
     elif pct_change < -0.04 and prob_rising < 0.40:
         signal  = "WAIT"
         urgency = "LOW"
-        rationale = (
-            f"Prices are forecast to soften ({pct_change*100:.0f}% over 60 days). "
-            f"Waiting may reduce your input costs."
-        )
     else:
         signal  = "NEUTRAL"
         urgency = "LOW"
-        rationale = (
-            "No strong price signal. Urea prices expected to remain stable. "
-            "Monitor weekly and act if nat gas moves more than 10% in either direction."
-        )
 
     ng_dir     = "up" if ng_change_30d >= 0 else "down"
+    rationale  = (
+        f"No buy or wait call is made. Gas is {ng_dir} {abs(ng_change_30d)*100:.0f}% "
+        f"over the last 30 days."
+    )
+    # Legacy name: this reports the gas change only, not a cause of urea moves.
     key_driver = f"Nat gas {ng_dir} {abs(ng_change_30d)*100:.0f}% in 30 days"
 
     forecast_summary = (

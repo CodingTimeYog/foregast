@@ -28,23 +28,29 @@ Full tables, methods and caveats: **[docs/EVALUATION.md](docs/EVALUATION.md)**.
 ## Architecture
 
 ```
-EIA API ─┐
-         ├─► raw (Postgres) ─► dbt staging (views) ─► mart_commodity_panel_monthly ─┐
-World Bank ┘                                                                         │
-                                                                                     ▼
-                                                          feature engineering (engineer.py)
-                                                                                     │
-                                                                                     ▼
-                                              XGBoost models: tested and kept for reference, not served
-                                                                                     │
-                                                                                     ▼
-                              served range: today's price × past price changes (no model)
-                                                                                     │
-                                                          run_pipeline.py writes cache.json
-                                                                                     │
-                                                          ┌──────────────────────────┴───────────┐
-                                                          ▼                                       ▼
-                                              FastAPI service (/forecast/urea)          Streamlit app
+EIA API          World Bank
+   │                 │
+   └────────┬────────┘
+            ▼
+     raw (Postgres)
+            ▼
+   dbt staging views ─► monthly mart
+                            │
+                            ▼
+              feature engineering (engineer.py)
+                   │                  │
+                   ▼                  ▼
+            XGBoost models      historical range
+            (tested, not      (today's price × past
+               served)           price changes)
+                   │                  │
+                   └────────┬─────────┘
+                            ▼
+              run_pipeline.py ─► cache.json
+                                  │
+                         ┌────────┴────────┐
+                         ▼                 ▼
+                      FastAPI          Streamlit
 ```
 
 - **Data:** EIA natural-gas prices and storage (1997–present) and World Bank Pink Sheet fertilizer prices, with local-file fallbacks if the database is unavailable. Browse the lineage in the [dbt docs](https://codingtimeyog.github.io/foregast/).
