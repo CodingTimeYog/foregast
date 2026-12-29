@@ -1,0 +1,54 @@
+{
+  "generated_by": "scripts/check_no_change_baseline.py",
+  "note": "Added 2026-12-29, after the model results were known. No confidence interval was computed for the difference. Units: $/mt.",
+  "results": {
+    "t1": {
+      "excluding_shock_months": {
+        "n": 131,
+        "model_rmse": 73.0,
+        "no_change_rmse": 49.1,
+        "model_mae": 41.0,
+        "no_change_mae": 28.8
+      },
+      "including_shock_months": {
+        "n": 134,
+        "model_rmse": 75.4,
+        "no_change_rmse": 53.6,
+        "model_mae": 42.3,
+        "no_change_mae": 30.7
+      }
+    },
+    "t2": {
+      "excluding_shock_months": {
+        "n": 130,
+        "model_rmse": 109.8,
+        "no_change_rmse": 76.1,
+        "model_mae": 66.8,
+        "no_change_mae": 45.6
+      },
+      "including_shock_months": {
+        "n": 134,
+        "model_rmse": 116.1,
+        "no_change_rmse": 86.5,
+        "model_mae": 71.0,
+        "no_change_mae": 50.0
+      }
+    },
+    "t3": {
+      "excluding_shock_months": {
+        "n": 129,
+        "model_rmse": 132.0,
+        "no_change_rmse": 92.2,
+        "model_mae": 82.0,
+        "no_change_mae": 54.0
+      },
+      "including_shock_months": {
+        "n": 134,
+        "model_rmse": 138.3,
+        "no_change_rmse": 105.7,
+        "model_mae": 87.4,
+        "no_change_mae": 60.6
+      }
+    }
+  }
+}

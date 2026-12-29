@@ -69,7 +69,7 @@
   "reproduction": {
     "date": "2026-12-29",
     "method": "Trained commits 6c5e0ee and 1df3010 on one rebuilt dataset, with their original all-core thread setting.",
-    "result": "All RMSE values above matched to three decimals. The gas and storage data came from a local copy that is not in the repo (docs/REPRODUCTION.md).",
+    "result": "All RMSE values above matched to three decimals. The gas and storage data came from a local copy that is not in the repo (docs/EVALUATION.md, Reproduction notes).",
     "single_thread_check": {
       "note": "XGBoost results depend on the thread count, so this repeats the comparison with one thread.",
       "random_split_rmse": {

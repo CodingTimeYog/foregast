@@ -2,7 +2,7 @@
 Range view: what the app shows instead of the old BUY / WAIT / NEUTRAL call.
 
 Evaluation found no reliable direction edge over naive baselines
-(README, Results), so the app no longer issues a recommendation. Per horizon
+(docs/EVALUATION.md), so the app no longer issues a recommendation. Per horizon
 it shows the served P10–P90 range and, for the naive band, the historical
 rise rate: the share of past h-month periods in which urea rose. That figure
 is a historical base rate, not a prediction, and it is labeled that way
