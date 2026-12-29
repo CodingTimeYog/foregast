@@ -17,11 +17,16 @@ No field was removed, renamed or retyped, so `schema_version` is still 1 and sch
 | `signal.confidence` | Based on the model probability | Based on the historical base rate |
 | `monte_carlo.n_simulations` | Number of simulated prices (10,000) | Number of past 2-month changes (331 in the 2026-09 forecast) |
 | `sim_t2_distribution` | Sample of simulated prices | Today's price × each past 2-month change |
-| `signal.signal`, `recommendation`, `rationale`, `best_month`, `best_price` | BUY/WAIT rule applied to the model band | The same rule applied to historical changes; not advice |
+| `signal.signal`, `recommendation`, `best_month`, `best_price` | BUY/WAIT rule applied to the model band | The same rule applied to historical changes; not advice |
 | `model_metadata.test_*` | Backtest of the model being served | Backtest of a model that is **not** being served |
 
 `model_metadata.residual_mean_*` and `residual_std_*` changed for both methods. They now come from cross-validation inside the training data, not from the holdout.
 
 ## Deprecation
 
-`signal` is deprecated and stays until `schema_version` 2. It is currently the only source of `ng_current`, `ng_change_30d` and `key_driver`, so version 2 must provide those elsewhere first. For the served range and rise rate, use `range_view`.
+`signal` is deprecated and stays until `schema_version` 2. It is currently the only source of `ng_current`, `ng_change_30d` and `key_driver`, so version 2 must provide those elsewhere first.
+
+- **`signal.key_driver`** is a legacy name. It reports the 30-day gas price change only, not a cause of urea price moves, and will be renamed in `schema_version` 2.
+- **`signal.rationale`** no longer gives advice. It says that no buy or wait call is made and repeats the gas change, even when the deprecated `signal.signal` label says otherwise.
+
+For the served range and rise rate, use `range_view`.

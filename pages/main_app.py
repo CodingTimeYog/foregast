@@ -1036,21 +1036,19 @@ past price change over that many months. It is not a model prediction of directi
 **Red shaded band** — the served 80% range (P10–P90): today's price × the 10th–90th percentile of
 past price changes. A forecasting model's band was tested against this one and scored worse.
 
-**Nat Gas overlay (toggle)** — shows US natural gas spot price on the right axis (green dotted line), **shifted forward 5 months** to align with its actual effect on urea prices. Urea is manufactured from natural gas; a price move in nat gas takes ~4–6 months to pass through to fertilizer markets. The shift makes the correlation visible: nat gas spikes should line up with urea spikes on the chart.
+**Nat Gas overlay (toggle)** — Natural gas and urea prices over the same dates, not shifted. Gas is
+the main feedstock for nitrogen fertilizer, but our tests found no usable forecast from it.
             """)
 
         show_ng = st.toggle("Overlay Natural Gas prices (secondary axis)", value=False)
 
-        def _labels_to_dates(labels, shift_months=0):
+        def _labels_to_dates(labels):
             """Convert 'Mon YYYY' strings to ISO date strings for proper Plotly time axis."""
             from datetime import datetime
-            from dateutil.relativedelta import relativedelta
             out = []
             for lbl in labels:
                 try:
                     dt = datetime.strptime(lbl, "%b %Y")
-                    if shift_months:
-                        dt = dt + relativedelta(months=shift_months)
                     out.append(dt.strftime("%Y-%m-01"))
                 except ValueError:
                     out.append(lbl)
